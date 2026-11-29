@@ -99,15 +99,19 @@ class Block(nn.Module):
     return x + self.update(x)
 
 
-def stream(input_shape: tuple[int, ...], num_classes: int, width: int) -> Expert:
-  """Six conv blocks that each add to one stream of constant width."""
+def stream(
+  input_shape: tuple[int, ...], num_classes: int, width: int, blocks: int = 2
+) -> Expert:
+  """Conv blocks that each add to one stream of constant width, on a 16x16
+  map whatever the image size."""
+  patch = input_shape[1] // 16
 
   def stage() -> nn.Module:
-    return nn.Sequential(Block(width), Block(width))
+    return nn.Sequential(*(Block(width) for _ in range(blocks)))
 
   return Expert(
     {
-      "embed": nn.Conv2d(input_shape[0], width, 4, stride=4),
+      "embed": nn.Conv2d(input_shape[0], width, patch, stride=patch),
       "stage1": stage(),
       "stage2": stage(),
       "stage3": stage(),
@@ -143,6 +147,7 @@ ARCHITECTURES = {
   "cnn3_large": partial(cnn3, width=32),
   "lenet5": lenet5,
   **{f"stream{d}": partial(stream, width=d) for d in (16, 32, 64, 128)},
+  **{f"stream64x{b}": partial(stream, width=64, blocks=b) for b in (4, 15)},
 }
 
 

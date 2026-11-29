@@ -128,6 +128,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     help="joint_val is taken from these too",
   )
   data.add_argument(
+    "--test-unused",
+    action="store_true",
+    help="also test on the test datasets' expert and joint images; nothing may train on them",
+  )
+  data.add_argument(
     "--expert-samples", type=int, help="at most this many images per expert dataset"
   )
   data.add_argument(
@@ -244,6 +249,7 @@ def main(argv: list[str] | None = None) -> None:
     args.expert_samples,
     args.joint_samples,
     split_seed=args.split_seed,
+    test_unused=args.test_unused,
     device=args.device,
   )
   scheme = make_scheme(args)
@@ -296,6 +302,7 @@ def main(argv: list[str] | None = None) -> None:
             "test": args.test_dataset,
             "expert_samples": args.expert_samples,
             "joint_samples": args.joint_samples,
+            "test_unused": args.test_unused,
             "split_seed": args.split_seed,
             "digest": data.digest,
           },

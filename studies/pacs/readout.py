@@ -68,6 +68,7 @@ def main() -> None:
     args.expert_samples,
     args.joint_samples,
     split_seed=args.split_seed,
+    test_unused=args.test_unused,
     device=args.device,
   )
   budget = Budget(epochs=args.expert_epochs)

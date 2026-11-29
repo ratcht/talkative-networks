@@ -57,6 +57,7 @@ def main() -> None:
     args.expert_samples,
     args.joint_samples,
     split_seed=args.split_seed,
+    test_unused=args.test_unused,
     device=args.device,
   )
   scheme = SeedOnly()
@@ -85,6 +86,7 @@ def main() -> None:
             "test": args.test_dataset,
             "expert_samples": args.expert_samples,
             "joint_samples": args.joint_samples,
+            "test_unused": args.test_unused,
             "split_seed": args.split_seed,
             "digest": data.digest,
           },

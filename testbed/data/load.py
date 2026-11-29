@@ -1,6 +1,7 @@
 """Datasets from the Hugging Face Hub, split and normalised."""
 
 import hashlib
+from functools import partial
 from pathlib import Path
 
 import kornia.augmentation as K
@@ -25,13 +26,18 @@ def rgb32(images: torch.Tensor) -> torch.Tensor:
   return F.interpolate(images, size=32, mode="bilinear").expand(-1, 3, -1, -1)
 
 
-def size64(images: torch.Tensor) -> torch.Tensor:
-  return F.interpolate(images, size=64, mode="bilinear", antialias=True)
+def resize(images: torch.Tensor, size: int) -> torch.Tensor:
+  return F.interpolate(images, size=size, mode="bilinear", antialias=True)
 
 
-crop_flip = K.AugmentationSequential(
-  K.RandomCrop((64, 64), padding=4), K.RandomHorizontalFlip()
-)
+def crop_flip(size: int) -> nn.Module:
+  return K.AugmentationSequential(
+    K.RandomCrop((size, size), padding=size // 16), K.RandomHorizontalFlip()
+  )
+
+
+PACS = {"pacs": 64, "pacs128": 128}  # image size by name
+CROP_FLIP = {size: crop_flip(size) for size in PACS.values()}
 
 DATASETS = {
   "fashion": {"path": "zalando-datasets/fashion_mnist"},
@@ -40,13 +46,14 @@ DATASETS = {
   "usps": {"path": "flwrlabs/usps", "transform": rgb32},
   "mnist_m": {"path": "Mike0307/MNIST-M"},
   **{
-    f"pacs_{domain}": {
+    f"{name}_{domain}": {
       "path": "flwrlabs/pacs",
       "domain": domain,
       "test_frac": 0.2,
-      "transform": size64,
-      "augment": crop_flip,
+      "transform": partial(resize, size=size),
+      "augment": CROP_FLIP[size],
     }
+    for name, size in PACS.items()
     for domain in ("art_painting", "cartoon", "photo", "sketch")
   },
 }
@@ -96,6 +103,7 @@ def load(
   joint_samples: int | None = None,
   fracs: tuple[float, float, float] = (0.5, 0.4, 0.1),
   split_seed: int = 0,
+  test_unused: bool = False,
   root: Path = REPO_ROOT / "data",
   device: str = "cuda",
 ) -> Data:
@@ -112,6 +120,9 @@ def load(
   ]
   joint_val = [datasets[name]["joint_val"] for name in test_ds]
   test = [datasets[name]["test"] for name in test_ds]
+  if test_unused:
+    assert not set(test_ds) & set(expert_ds + joint_ds)
+    test += [datasets[name][part] for name in test_ds for part in ("expert", "joint")]
 
   expert_sizes = {name: len(split) for name, split in expert.items()}
   joint_sizes = {name: len(split) for name, split in zip(joint_ds, joint)}
