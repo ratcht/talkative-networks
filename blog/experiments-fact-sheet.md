@@ -3,17 +3,17 @@
 For whoever revises the blog text. It says which experiments exist, how each
 was run, what each found, and how much each bears on the story the post tells.
 
-Written 2026-12-21. It covers the Fashion-MNIST and CIFAR-100 studies. The
-digits and PACS studies have their own pages and are only cross-referenced
-here (section 8).
+Written 2026-12-21, revised 2026-12-22. It covers the Fashion-MNIST and
+CIFAR-100 studies. The digits and PACS studies have their own pages and are
+only cross-referenced here (section 8).
 
-**The short version.** A small trained channel between frozen experts beats
-combining their answers. A control in which each expert hears only itself does
-as well, so that gain is not from the exchange. Hearing the others raises each
-expert's own accuracy but not the group's. Hearing raises the group only in a
-few settings, and none of them is the one the post starts from: experts trained
-separately, frozen, each given the whole input. The text must not say more than
-that.
+**The short version.** A small trained channel between frozen networks beats
+combining their answers. A control in which each network receives only its own
+message does as well, so that gain is not from the exchange. Receiving the
+others' messages raises each network's own accuracy but not the group's. It
+raises the group only in a few settings, and none of them is the one the post
+starts from: networks trained separately, frozen, each given the whole input.
+The text must not say more than that.
 
 ## 1. How to use this sheet
 
@@ -27,6 +27,83 @@ that.
 - **What is and is not in git.** The reports (LaTeX, PDF, tables, figures) and
   the study pages are. The raw runs and the code are not (section 10), so a
   number can be checked against a report's table but not recomputed.
+- **Order.** Section 2 defines the words. Section 3 gives the story as four
+  beats. Section 4 explains the labels and how numbers are made. Section 5
+  lists every result on one page. Section 6 has one block per study.
+
+## 2. Words
+
+The reports and the blog use different words for the same things.
+
+| in the reports | in the blog text | meaning |
+|---|---|---|
+| expert | member, model | one network |
+| group | ensemble | three experts whose class probabilities are averaged |
+| testbed | setting | a data set with its experts: Fashion-MNIST, digits, PACS, CIFAR-100 |
+| trial seed | seed | one repeat. It fixes the group's experts (or their starting weights), the channel's starting weights and the order of the data. Arms are compared trial seed by trial seed |
+| arm | — | one configuration that was run |
+| channel | latent channel | the trained part that reads experts' activations and writes into them |
+| add-on | "the small trained module the channel adds to each model" | the trained part inside one expert |
+| hear | receive the others' messages | an expert hears another when what is written into it includes the other's activations |
+| `self`, the twin | "the control in which each model receives only its own message" | the same channel with the same weights, in which each expert hears only itself |
+| `mean` | the average of all messages | each expert hears the average of all three |
+| `attention`, `expert_attention` | attention | each expert hears a learned weighting of the three |
+| `rmsnorm_attention`, `cosine_attention` | attention with the norm on queries and keys | the same mixer under two names |
+| mixer | mixer | which of these an arm uses |
+| no channel, step 0 | bagging | the frozen experts' probabilities averaged |
+| gate, MoE | MoE routing | a trained gate weighs the experts' answers and does not change them |
+| deep ensemble | three models trained separately | the reference for experts trained together |
+| oracle | oracle | the share of images on which at least one expert is right. No way of choosing among the experts' answers can do better |
+| joint split, joint_val | the channel's training images, validation images | joint_val picks the epochs a run is read at; test images are only read |
+| forward, backward | write after read, write before read | backward re-runs the layers in between, once |
+| exchange point | — | a place in the network where experts hear each other |
+| level, r | — | settings of the Fashion-MNIST channel: the level says where it has a GELU, and r is the number of learned readings it reads and writes through |
+| agreement | — | on each image, the share of the three pairs of experts that give the same answer, averaged over images |
+| what averaging adds | — | the group's accuracy minus the mean expert's accuracy |
+| Some Right Avg Wrong | — | the share of images where an expert is right and the averaged answer is wrong |
+| hearing switched off | — | a probe: the trained group is run with each expert hearing only itself. It is not the `self` arm, which is trained that way |
+| message dropout | — | in training, each other expert is left out of what an expert hears, with probability 0.3 per image |
+| rule | — | the decision rule written before a block of runs. Each section states its own |
+
+Words used in one study only (translation, write, anchor, obligate, stitch,
+graft, bypass, register token, keep training) are defined in that study's
+block.
+
+## 3. The story: four beats
+
+The post tells four things in order. This sheet calls them beats and refers to
+them by number and name.
+
+1. **Beat 1, the win.** A channel trained into frozen experts beats bagging on
+   every testbed. On the CIFAR-100 ResNet that gain is small and depends on the
+   kind of write (section 6.6). On Fashion-MNIST the channel also beats a gate,
+   including a gate widened to the channel's number of trained weights (section
+   6.1). The digits and PACS pages report the same against gates of comparable
+   size; this sheet did not check those.
+2. **Beat 2, the control.** With frozen experts of the usual kind, each given
+   the whole input, the `self` control matches or beats every arm in which
+   experts hear each other. So the gain of beat 1 comes from the trained part
+   added to each expert. The unusual groups of beat 4 are the exceptions.
+3. **Beat 3, why the group does not gain.** Hearing the others raises each
+   expert's own accuracy, but the experts come to agree more often and their
+   averaged answer barely moves. For experts trained together from scratch,
+   plain hearing loses to `self`.
+4. **Beat 4, where hearing helps.** A few settings, each with a reason it is
+   not the setting of beat 1:
+   - experts given different parts of the image (5 seeds): every such group is
+     below the same experts given whole images;
+   - experts that never saw each other's classes (not reviewed): a gate does
+     far better there;
+   - experts that agree on only a third to a half of images (not reviewed): the
+     gain is under half a point over the best arm that does not hear;
+   - three untrained experts: the group stays below trained experts;
+   - ViTs trained together with message dropout (confirmed): an ordinary
+     setting, ahead of a deep ensemble. But the experts are trained together,
+     not combined after the fact; it is one model family and about one point;
+     and its size depends on which epochs are read (a caveat not yet verified,
+     section 6.9).
+
+## 4. Labels, and how a run becomes a number
 
 Each result carries two labels.
 
@@ -40,75 +117,26 @@ Each result carries two labels.
 
 | status | meaning |
 |---|---|
-| Confirmed | tested on trial seeds that did not choose the design, by a rule written before the runs |
+| Confirmed | tested on trial seeds that did not choose the design, by a rule written before the runs (section 6.9: ahead on average and on at least 8 of 10 trial seeds, on test and on validation) |
 | Holds | seen on 15 trial seeds and also on validation images, or on every data set and model family tried |
 | 5 seeds, 3 seeds | measured once on that many trial seeds. Five settle the sign of a difference of about half a point or more, not smaller ones. Three settle little |
 | Not reviewed | an agent read the runs; the author who ran them has not gone through that reading yet |
 | Inconclusive | the study could not answer its question |
 
-## 2. The story
-
-1. **The channel beats output-level ensembling.** A channel trained into frozen
-   experts beats bagging on every testbed, and beats a gate of the same number
-   of trained weights where one was run.
-2. **A channel in which no expert hears another does as well.** With frozen
-   experts, the `self` control matches or beats every arm in which experts
-   hear each other. The gain of beat 1 comes from the trained part added to
-   each expert.
-3. **Why the group does not gain.** Hearing the others raises each expert's own
-   accuracy, but the experts come to agree more often and their averaged answer
-   barely moves. For experts trained together from scratch, plain hearing loses
-   to `self`.
-4. **Where hearing the others does raise the group.** In a few settings, each
-   with a reason it is not the setting of beat 1:
-   - experts given different parts of the image: every such group is below the
-     same experts given whole images;
-   - experts that never saw each other's classes: a gate does far better there;
-   - three untrained experts: the group stays below trained experts;
-   - ViTs trained together with message dropout: an ordinary setting, ahead of a
-     deep ensemble, but the experts are trained together, not combined after
-     the fact, and it is one model family and about one point.
-
-## 3. Words
-
-The reports and the blog use different words for the same things.
-
-| in the reports | in the blog text | meaning |
-|---|---|---|
-| expert | member, model | one network |
-| group | ensemble | three experts whose class probabilities are averaged |
-| trial seed | seed | one repeat. It fixes the group's experts (or their starting weights), the channel's starting weights and the order of the data. Arms are compared trial seed by trial seed |
-| arm | — | one configuration that was run |
-| channel | latent channel | the trained part that reads experts' activations and writes into them |
-| add-on | "the small trained module the channel adds to each model" | the trained part inside one expert |
-| hear | receive the others' messages | an expert hears another when what is written into it includes the other's activations |
-| `self`, the twin | "the control in which each model receives only its own message" | the same channel, same weights, each expert hears only itself |
-| `mean` | the average of all messages | each expert hears the average of all three |
-| `attention`, `expert_attention` | attention | each expert hears a learned weighting of the three |
-| `rmsnorm_attention`, `cosine_attention` | attention with the norm on queries and keys | the same mixer under two names |
-| no channel, step 0 | bagging | the frozen experts' probabilities averaged |
-| gate, MoE | MoE routing | a trained gate weighs the experts' answers and does not change them |
-| deep ensemble | three models trained separately | the reference for experts trained together |
-| joint split, joint_val | the channel's training images, validation images | joint_val picks the epochs a run is read at; test images are only read |
-| forward, backward | write after read, write before read | backward re-runs the layers in between, once |
-| agreement | — | on each image, the share of the three pairs of experts that give the same answer, averaged over images |
-| what averaging adds | — | the group's accuracy minus the mean expert's accuracy |
-| Some Right Avg Wrong | — | share of images where an expert is right and the averaged answer is wrong |
-| hearing switched off | — | a probe: the trained group is run with each expert hearing only itself. It is not the `self` arm, which is trained that way |
-| rule | — | the decision rule written before a block of runs |
-
-## 4. How a run becomes a number
+How numbers are made:
 
 - **Score.** Unless a section says otherwise, a run's number is its median test
   accuracy over the 5 epochs around its best validation epoch. Test images
   never pick anything.
 - **Differences** are taken trial seed by trial seed and then averaged, in
   points of accuracy. "(13/15)" means ahead on 13 of 15 trial seeds.
-- **"±" means two different things. Do not mix them.**
-  - In the Fashion-MNIST reports and the oversampling guide it is twice the
-    standard error of the paired differences, roughly a 95% range.
-  - In the two frozen CIFAR-100 reports (section 6.6) it is the standard
-    deviation over 5 trial seeds.
+- **"±" means two different things. Each study's block says which it uses.**
+  - In the Fashion-MNIST studies (sections 6.1 to 6.3) it is twice the standard
+    error of the paired differences, roughly a 95% range.
+  - In the frozen CIFAR-100 study (section 6.6) it is the standard deviation
+    over 5 trial seeds.
+  - The other CIFAR-100 blocks give no "±": they give the mean and the number
+    of trial seeds ahead.
 - **Reference points.** Chance is 10% on Fashion-MNIST and 1% on CIFAR-100. On
   Fashion-MNIST a rerun of the same arm on another machine moved scores by
   −0.08 to +0.04, so differences under about 0.1 there are unresolved.
@@ -117,20 +145,20 @@ The reports and the blog use different words for the same things.
 
 | # | result | beat | relevance | status | section |
 |---|---|---|---|---|---|
-| 1 | Fashion-MNIST: no channel 88.22, gate 89.83, channel 90.4 to 90.9 | 1 | Core | Holds | 6.1 |
-| 2 | Fashion-MNIST: `self` 90.44, `mean` 90.44, `attention` 90.40 | 2 | Core | Holds | 6.1 |
-| 3 | CIFAR-100, frozen: every hearing design within −0.53 to +0.20 of `self` | 2 | Core | 5 seeds, 58 comparisons | 6.6 |
-| 4 | Three copies of one expert: 82.65 to 89.39 with the `self` add-on | 2 | Supporting | Holds | 6.2 |
-| 5 | Attention locks on to one sender; stopping it changes no accuracy | 2 | Supporting | Holds | 6.1 |
-| 6 | Hearing raises each expert far more than the group, in every study | 3 | Core | Holds | 6.1, 6.2, 6.8 to 6.11 |
-| 7 | Trained together, `mean` minus `self`: −3.0 (ResNet), −0.5 (ViT) | 3 | Core | 5 seeds | 6.8 |
-| 8 | ViTs trained together, `mean` with message dropout: +1.13 over `self`, +1.25 over a deep ensemble | 4 | Core | Confirmed | 6.9 |
-| 9 | Frozen experts, own crops: attention +6.2 (ViT); same crop for all: −0.25 | 4 | Core | 5 seeds | 6.10 |
-| 10 | Image split among three ViTs: +1.35, and 4.2 below whole-image experts | 4 | Supporting | 5 seeds | 6.10 |
+| 1 | Fashion-MNIST: no channel 88.22, gate 89.83, channel 90.4 to 90.9 | 1, the win | Core | Holds | 6.1 |
+| 2 | Fashion-MNIST: `self` 90.44, `mean` 90.44, `attention` 90.40 | 2, the control | Core | Holds | 6.1 |
+| 3 | CIFAR-100, frozen: every hearing design within −0.53 to +0.20 of `self` | 2, the control | Core | 5 seeds each, 58 comparisons (24 and 34) | 6.6 |
+| 4 | Three copies of one expert: 82.65 before, 89.39 after training the `self` add-on | 2, the control | Supporting | Holds | 6.2 |
+| 5 | Attention locks on to one sender; stopping it changes no accuracy | 2, the control | Supporting | Holds | 6.1 |
+| 6 | Hearing raises each expert far more than the group, in every study that measured both | 3, why not | Core | Holds | 6.1, 6.2, 6.8 to 6.11, 8 |
+| 7 | Trained together, `mean` minus `self`: −3.0 (ResNet), −0.5 (ViT) | 3, why not | Core | 5 seeds | 6.8 |
+| 8 | ViTs trained together, `mean` with message dropout: +1.13 over `self`, +1.25 over a deep ensemble | 4, where it helps | Core | Confirmed; its size depends on the epochs read | 6.9 |
+| 9 | Frozen experts, own crops: attention +6.2 (ViT); same crop for all: −0.25 | 4, where it helps | Core | 5 seeds | 6.10 |
+| 10 | Image split among three ViTs: +1.35, and 4.2 below whole-image experts | 4, where it helps | Supporting | 5 seeds | 6.10 |
 | 11 | Experts that never saw each other's classes: hearing +8.8 over `self`; gate 26 above the channel | 4, and a limit on 1 | Core once reviewed | Not reviewed | 6.3 |
-| 12 | Experts that agree on about a third to a half of images: backward `mean` +0.3 to +0.9 over `self` | 4 | Supporting once reviewed | Not reviewed | 6.3 |
-| 13 | Three untrained experts: attention +0.88 over `self` after 150 epochs | 4 | Supporting | Holds | 6.2 |
-| 14 | Pre-trained apart, then trained on together: hearing adds about 0.1 | limit on 8 | Limit | 10 seeds; no arm passes its rule | 6.11 |
+| 12 | Experts that agree on about a third to a half of images: backward `mean` +0.3 to +0.9 over `self` | 4, where it helps | Supporting once reviewed | Not reviewed | 6.3 |
+| 13 | Three untrained experts: attention +0.88 over `self` after 150 epochs | 4, where it helps | Supporting | Holds, for attention only | 6.2 |
+| 14 | Pre-trained apart, then trained on together: hearing adds about 0.1 | a limit on result 8 | Limit | 10 seeds; no arm passes its rule | 6.11 |
 | 15 | Another expert's stream, unchanged, leaves an expert at chance; fitted maps help a little | open question | Supporting | 3 seeds | 6.7 |
 | 16 | Which task and model for the CIFAR-100 experts | — | Background | — | 6.5 |
 | 17 | False labels | — | Leave out | Inconclusive | 6.4 |
@@ -228,10 +256,10 @@ a normal one?
 |---|---|---|
 | three copies of one expert | 30 | 90 |
 | two trained experts and one untrained | 60 | 90 |
-| three experts trained to disagree (negative correlation, strength λ = 0, 2.5, 4), plus the gate | 30 | 315 |
+| three experts trained with a penalty of strength λ on agreeing with each other (negative correlation learning; λ = 0, 2.5, 4), plus the gate | 30 | 315 |
 | three untrained experts with random weights | 150 | 90 |
 
-**Results.**
+**Results.** "±" is twice the standard error of the paired differences.
 
 - **Three copies.** Before training 82.65, which is one expert's accuracy.
   After training, all six arms end between 89.37 and 89.57; forward `self` is
@@ -292,7 +320,8 @@ does it matter how they were made different?
   At ε = 0 no expert ever saw another's classes.
 
 **Results.** `mean` minus `self` on test at 60 epochs. Bold marks positive
-differences that also hold on validation at fixed epochs.
+differences that also hold on validation at fixed epochs. "±" is twice the
+standard error of the paired differences.
 
 | setting | agreement before, % | bagging | forward `mean` − `self` | backward `mean` − `self` |
 |---|---|---|---|---|
@@ -410,7 +439,9 @@ expert's stream into the receiver's, does hearing the others beat `self`?
   - Mixers: `self`, `mean`, `expert_attention` (weighs the experts at the same
     position), `positional_attention` (any position of any expert),
     `summary_attention` (each sender pooled into 1, 4 or 16 tokens).
-  - Writes: affine, bottleneck with a GELU, FiLM, gated.
+  - Writes, four ways of adding the result to the stream: affine, bottleneck
+    with a GELU, FiLM (it scales and shifts the receiver's own stream), gated.
+    They matter here only as variations that did not change the answer.
 - **Training.** Only the channel trains: Adam at 1e-3, batch 128, 10 epochs, no
   augmentation. The loss is on the group's averaged answer. Every run starts
   exactly at bagging.
@@ -431,7 +462,7 @@ expert's stream into the receiver's, does hearing the others beat `self`?
 | ResNet | 1 | 52.9 | 62.7 | 12.0 |
 | ResNet | 0.1 | 23.1 | 37.0 | 14.5 |
 
-- **E1.** Every channel ends within −0.24 to +0.18 of its twin. Attention
+- **E1, 24 comparisons.** Every channel ends within −0.24 to +0.18 of its twin. Attention
   against `mean`: −0.35 to +0.08.
 - **E2 to E5.** Every design is within −0.53 to +0.20 of its twin, over 34
   comparisons. Design minus twin, mean ± standard deviation over 5 trial seeds:
@@ -795,14 +826,16 @@ been read. Nothing from it is in any file here.
 
 **It can say:**
 
-- A channel trained into frozen experts beats bagging on every testbed, and
-  beats a gate of the same number of trained weights on Fashion-MNIST, digits
-  and PACS.
-- With frozen experts, the control in which each expert hears only itself does
-  as well as every arm in which experts hear each other, on all four testbeds.
-  The gain comes from the trained part added to each expert.
-- Hearing the others raises each expert's own accuracy, in every study, and
-  the experts come to agree more often.
+- A channel trained into frozen experts beats bagging on every testbed. On
+  Fashion-MNIST it also beats a gate, including one widened to the channel's
+  number of trained weights. The digits and PACS pages report the same against
+  gates of comparable size; that is not checked in this sheet.
+- With frozen experts of the usual kind, each given the whole input, the
+  control in which each expert hears only itself does as well as every arm in
+  which experts hear each other, on all four testbeds. The gain comes from the
+  trained part added to each expert.
+- Hearing the others raises each expert's own accuracy, in every study that
+  measured it, and the experts come to agree more often.
 - Hearing raises the group in the settings of beat 4, each with its limit.
 - Three ViTs trained together with message dropout beat both `self` and a deep
   ensemble by about a point, on ten new trial seeds, at two sizes.
@@ -844,31 +877,31 @@ These are on this branch already and are not summarised here.
 
 ## 9. Where the text and these results differ today
 
-Checked against the committed files at `8b4ed64`.
+Checked against `blog/draft.md` and `blog/results-notes.md` as committed at
+`8b4ed64` (view one with `git show 8b4ed64:blog/draft.md`). The outline was
+brought in line on 2026-12-22.
 
-1. **"Two settings" where hearing raises the group** (`draft.md`: summary,
-   introduction and closing section; `outline.md`: narrative and section 7).
-   There are more: sections 6.2 (untrained experts) and 6.3 (experts that never
-   saw each other's classes; experts that agree on a third to a half of
-   images). The two from section 6.3 wait on the review.
+1. **"Two settings" where hearing raises the group** (`draft.md`: the summary
+   at the top, the last paragraph of the introduction, and "What's next?").
+   There are more: section 6.2 (untrained experts) and section 6.3 (experts
+   that never saw each other's classes; experts that agree on a third to a half
+   of images). The two from section 6.3 wait on the review.
 2. **"Outperform parameter-matched MoE routing in every setting where we
-   compared them"** (`draft.md`, introduction and closing section; a TODO marks
+   compared them"** (`draft.md`, introduction and "What's next?"; a TODO marks
    it). Section 6.3: at ε = 0 the gate is 26 points ahead of the best channel
    arm. Whether that gate has the channel's number of weights is not checked.
-3. **The outline's open question** on whether frozen experts given whole inputs
-   ever gain from hearing names only the +0.91 result. The +8.8 at ε = 0 is the
-   larger one.
-4. **The Method section describes only the Fashion-MNIST channel** (learned
+3. **The Method section describes only the Fashion-MNIST channel** (learned
    readings, r, queries and keys). The CIFAR-100 channels are different and
    need a paragraph each: translation, mixer and write for frozen experts
    (section 6.6); a per-position linear map of the average stream for experts
    trained together (section 6.8).
-5. **Experimental detail is thin throughout.** The setup paragraphs should
-   carry, per testbed: the data split, the experts' sizes and recipes, what
-   trains and for how long, the number of trial seeds, how a run is read, and
-   the rule a result was judged by. Section 6 has these.
-6. **The epoch-dependence caveat** of section 6.9 is not in the text.
-7. **"±" is not explained** anywhere in the text (section 4).
+4. **Experimental detail is thin throughout** (`draft.md`, "Experiments";
+   `results-notes.md`). The setup paragraphs should carry, per testbed: the
+   data split, the experts' sizes and recipes, what trains and for how long,
+   the number of trial seeds, how a run is read, and the rule a result was
+   judged by. Section 6 has these.
+5. **The epoch-dependence caveat** of section 6.9 is not in the text.
+6. **"±" is not explained** anywhere in the text (section 4).
 
 ## 10. What is not in git
 
