@@ -20,13 +20,17 @@ The text must not say more than that.
 - **What to revise.** `blog/draft.md`, `blog/outline.md` and
   `blog/results-notes.md`. Every claim there should match a result here,
   together with its conditions. Section 9 lists where they differ today.
-- **Where a number comes from.** Every number here was read on 2026-12-21 from
-  the file named under "Source". If this sheet and a report differ, the report
+- **Where a number comes from.** Every number here was read on 2026-12-21 or
+  2026-12-22 from the file named under "Source". If this sheet and a report differ, the report
   is right. Where two reports cover the same runs, section 6 says which one to
   use.
 - **What is and is not in git.** The reports (LaTeX, PDF, tables, figures) and
   the study pages are. The raw runs and the code are not (section 10), so a
   number can be checked against a report's table but not recomputed.
+- **Results that are not reviewed.** Section 6.3's numbers have not been
+  reviewed by the author who ran the study. Do not print them in the post until
+  that review is done. Until then they may change what the text is allowed to
+  claim (section 7), and nothing more.
 - **Order.** Section 2 defines the words. Section 3 gives the story as four
   beats. Section 4 explains the labels and how numbers are made. Section 5
   lists every result on one page. Section 6 has one block per study.
@@ -45,7 +49,7 @@ The reports and the blog use different words for the same things.
 | channel | latent channel | the trained part that reads experts' activations and writes into them |
 | add-on | "the small trained module the channel adds to each model" | the trained part inside one expert |
 | hear | receive the others' messages | an expert hears another when what is written into it includes the other's activations |
-| `self`, the twin | "the control in which each model receives only its own message" | the same channel with the same weights, in which each expert hears only itself |
+| `self`, the twin | "the control in which each model receives only its own message" | the same channel with the same number of trained weights, trained the same way, in which each expert hears only itself |
 | `mean` | the average of all messages | each expert hears the average of all three |
 | `attention`, `expert_attention` | attention | each expert hears a learned weighting of the three |
 | `rmsnorm_attention`, `cosine_attention` | attention with the norm on queries and keys | the same mixer under two names |
@@ -75,11 +79,12 @@ The post tells four things in order. This sheet calls them beats and refers to
 them by number and name.
 
 1. **Beat 1, the win.** A channel trained into frozen experts beats bagging on
-   every testbed. On the CIFAR-100 ResNet that gain is small and depends on the
-   kind of write (section 6.6). On Fashion-MNIST the channel also beats a gate,
-   including a gate widened to the channel's number of trained weights (section
-   6.1). The digits and PACS pages report the same against gates of comparable
-   size; this sheet did not check those.
+   every testbed: Fashion-MNIST (section 6.1) and CIFAR-100 (section 6.6) here,
+   digits and PACS in their own pages (section 8). On the CIFAR-100 ResNet the
+   gain is small and depends on the kind of write. On Fashion-MNIST the channel
+   also beats a gate, including a gate widened to the channel's number of
+   trained weights. The digits and PACS pages report the same against gates of
+   comparable size; this sheet did not check those gate comparisons.
 2. **Beat 2, the control.** With frozen experts of the usual kind, each given
    the whole input, the `self` control matches or beats every arm in which
    experts hear each other. So the gain of beat 1 comes from the trained part
@@ -118,7 +123,7 @@ Each result carries two labels.
 | status | meaning |
 |---|---|
 | Confirmed | tested on trial seeds that did not choose the design, by a rule written before the runs (section 6.9: ahead on average and on at least 8 of 10 trial seeds, on test and on validation) |
-| Holds | seen on 15 trial seeds and also on validation images, or on every data set and model family tried |
+| Holds | seen on 15 trial seeds and also on validation images; or, for a pattern, seen in every study that measured it |
 | 5 seeds, 3 seeds | measured once on that many trial seeds. Five settle the sign of a difference of about half a point or more, not smaller ones. Three settle little |
 | Not reviewed | an agent read the runs; the author who ran them has not gone through that reading yet |
 | Inconclusive | the study could not answer its question |
@@ -320,8 +325,9 @@ does it matter how they were made different?
   At ε = 0 no expert ever saw another's classes.
 
 **Results.** `mean` minus `self` on test at 60 epochs. Bold marks positive
-differences that also hold on validation at fixed epochs. "±" is twice the
-standard error of the paired differences.
+differences that also hold on validation at fixed epochs, that is, on the
+validation images averaged over epochs 51 to 60, the same epochs for every
+run. "±" is twice the standard error of the paired differences.
 
 | setting | agreement before, % | bagging | forward `mean` − `self` | backward `mean` − `self` |
 |---|---|---|---|---|
@@ -836,11 +842,21 @@ been read. Nothing from it is in any file here.
   trained part added to each expert.
 - Hearing the others raises each expert's own accuracy, in every study that
   measured it, and the experts come to agree more often.
-- Hearing raises the group in the settings of beat 4, each with its limit.
+- Hearing raises the group in the reviewed settings of beat 4, each with its
+  limit: different parts of the image, three untrained experts, and ViTs
+  trained together with message dropout.
 - Three ViTs trained together with message dropout beat both `self` and a deep
-  ensemble by about a point, on ten new trial seeds, at two sizes.
+  ensemble by about a point, on ten new trial seeds, at two sizes, when each
+  run is read around its best validation accuracy. Keep that condition in the
+  sentence until the caveat in section 6.9 is checked.
 
 **It cannot say:**
+
+- **Any number from section 6.3,** until the author has reviewed that study.
+  The text may say that further settings are under review. It must already
+  avoid the two claims that section 6.3 contradicts: that the channel beats the
+  gate everywhere, and that the list of settings where hearing helps is
+  complete.
 
 - **"Communication improves the ensemble"** without naming the setting. With
   frozen experts given whole inputs it does not, except in sections 6.2 and
@@ -883,9 +899,9 @@ brought in line on 2026-12-22.
 
 1. **"Two settings" where hearing raises the group** (`draft.md`: the summary
    at the top, the last paragraph of the introduction, and "What's next?").
-   There are more: section 6.2 (untrained experts) and section 6.3 (experts
-   that never saw each other's classes; experts that agree on a third to a half
-   of images). The two from section 6.3 wait on the review.
+   There are more. Three untrained experts (section 6.2) can be added now.
+   The two from section 6.3 cannot be added until they are reviewed, so word
+   the sentence so that it does not claim the list is complete.
 2. **"Outperform parameter-matched MoE routing in every setting where we
    compared them"** (`draft.md`, introduction and "What's next?"; a TODO marks
    it). Section 6.3: at ε = 0 the gate is 26 points ahead of the best channel
