@@ -1,0 +1,37 @@
+// The graft and its bypass (report Section 2). Render: dot -Tpdf graft.dot -o graft.pdf
+digraph graft {
+  rankdir=TB; nodesep=0.2; ranksep=0.25;
+  node [shape=box, style=rounded, fontname="Helvetica", fontsize=14, color="#666666", fontcolor="#191919", height=0.38, margin="0.08,0.03"];
+  edge [color="#666666", arrowsize=0.6, fontname="Helvetica", fontsize=13, fontcolor="#191919"];
+
+  image  [shape=plaintext, label="image"];
+  a_low  [label="anchor: embed to block a"];
+  a_mid  [label="anchor: blocks a+1 to d"];
+  plus   [shape=circle, label="+", width=0.32, fixedsize=true];
+  a_high [label="anchor: blocks d+1 to 12, head"];
+  answer [shape=plaintext, label="answer"];
+
+  s1 [label=<stitch S<SUB>1</SUB>>];
+  s2 [label=<stitch S<SUB>2</SUB>>];
+  o1 [label="obligate 1:\nblocks a+1 to d"];
+  o2 [label="obligate 2:\nblocks a+1 to d"];
+  f1 [label=<F<SUB>1</SUB>>];
+  f2 [label=<F<SUB>2</SUB>>];
+  ret [label="return: attention or mean"];
+
+  image -> a_low;
+  a_low -> a_mid [minlen=2];
+  a_mid -> plus [minlen=3, label=" z"];
+  plus -> a_high -> answer;
+
+  a_low -> s1 [label=" u"];
+  a_low -> s2 [label=" u"];
+  s1 -> o1; s2 -> o2;
+  o1 -> f1 [label=<  r<SUB>1</SUB>>]; o2 -> f2 [label=<  r<SUB>2</SUB>>];
+  s1 -> f1 [style=dashed, color="#eb6834", label=" bypass", constraint=false];
+  s2 -> f2 [style=dashed, color="#eb6834", label=" bypass", constraint=false];
+  f1 -> ret; f2 -> ret;
+  a_mid -> ret [label=" z", minlen=2];
+  ret -> plus [label=<  &Delta;>];
+  {rank=same; a_mid; o1; o2}
+}

@@ -1,0 +1,18 @@
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+ & & \multicolumn{4}{c}{Stream handed over after} & Receiver \\
+ & How it is handed over & embedding & block 1 & block 6 & block 11 & alone \\
+\midrule
+CNN & Independent, raw & 11.5 & 10.8 & 8.7 & 9.7 & 59.7 \\
+CNN & Independent, rotation & 55.4 & 40.2 & 45.6 & 58.4 & 59.7 \\
+CNN & Class skew, raw & 11.9 & 10.8 & 10.7 & 10.9 & 46.8 \\
+CNN & Class skew, rotation & 42.8 & 27.4 & 35.0 & 44.6 & 46.8 \\
+CNN & Class skew, common start, raw & 49.9 & 48.9 & 48.4 & 52.2 & 50.8 \\
+\addlinespace
+ViT & Independent, raw & 11.4 & 9.8 & 6.8 & 5.4 & 57.8 \\
+ViT & Independent, rotation & 52.9 & 35.0 & 46.2 & 56.0 & 57.8 \\
+ViT & Class skew, raw & 9.8 & 9.7 & 10.3 & 5.4 & 47.8 \\
+ViT & Class skew, rotation & 42.4 & 29.4 & 37.4 & 46.4 & 47.8 \\
+ViT & Class skew, common start, raw & 49.8 & 48.7 & 47.9 & 52.0 & 50.6 \\
+\bottomrule
+\end{tabular}

@@ -1,0 +1,617 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\self}{\texttt{self}}
+\newcommand{\mean}{\texttt{mean}}
+\newcommand{\keep}{\texttt{keep-training}}
+
+\title{Experts trained apart, then trained on together:\\ what is heard over register tokens
+is not used, and hearing over every position does not raise the group\\[0.4ex]
+\large 376 stage-2 runs on CIFAR-100}
+\author{Prepared by Claude (agent report)}
+\date{21 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three networks (\emph{experts}) form a \emph{group} whose answers to an image are averaged.
+Here three ViT experts are first trained apart (stage 1), then trained on together, with no
+weight frozen, on images none of them has seen (stage 2). During stage 2 they can \emph{hear}
+each other: at two points inside the network each expert adds to its own stream a learned map
+of the other experts' streams. As proposed, they exchange only their \emph{register tokens},
+four extra rows of the stream that the answer is not read from; for comparison, other arms
+exchange every row. Each arm that hears is compared with its \emph{twin}, the same arm in
+which an expert hears only itself, and with \keep, the same experts trained on with nothing
+added. The rule, written before the runs: an arm passes if it is above its twin on average
+and on at least 8 of 10 \emph{trial seeds}, on test and also on validation, and its test
+accuracy is not below \keep's. CIFAR-100 accuracy, differences in points, paired by trial
+seed (a trial seed fixes the three pre-trained experts and the order of the data):
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Over the registers, what is heard is not used.} In five forms (one linear map,
+  with and without leaving other experts out at random during training, a map per sender, an
+  MLP per expert, one shared MLP) the trained group answers the same with hearing switched
+  off (within 0.05 points), and no form ends above \keep{} (0.02 to 0.14 points below). The
+  three linear forms end within 0.05 points of their twins on ten trial seeds; the two MLP
+  forms were run on five (item 3).
+\item \textbf{Over every position the experts use what they hear, and the group barely
+  moves.} Switching hearing off costs the trained group 0.17 to 0.52 points; each expert is
+  0.16 to 0.58 points above its twin's; the group is between 0.12 points below \keep{} and
+  0.22 above it. No arm passes the rule. The closest, a map per sender over every position,
+  is 0.11 and 0.13 points above its twin on test (9 and 10 of 10 trial seeds) and misses on
+  validation by one trial seed: a small effect that may be real, a tenth of the 1.13 points
+  found earlier for experts trained together from scratch.
+\item \textbf{An MLP in place of the linear map does not raise the group} (five trial
+  seeds). It ends within 0.10 points of the linear arm that hears. Where it leads its twin,
+  by up to 0.37 points over every position and 0.15 over the registers, the twin itself ends
+  below \keep{} (by 0.45 and 0.28).
+\item \textbf{Stage 2 itself is the large effect:} with nobody hearing, the group goes from
+  50.3\% to 57.0\% on test.
+\end{enumerate}
+\textbf{Caveats:} one family, one data set, four registers, and experts that barely read
+their registers after stage 1 (Section~\ref{sec:step0}); several settings are my choices
+(Section~\ref{sec:open}).
+\end{abstract}
+
+\section{The question and the setting}
+
+In the earlier studies of this project, experts that were trained apart and then frozen gained
+nothing from hearing each other, and experts trained together from scratch gained about a
+point when each other expert was left out at random during training (\emph{message dropout};
+1.13 points over the twin on ten trial seeds, report ``Experts that hear each other on whole
+images''). The setting here sits between the two, and was proposed by the project lead:
+pre-train experts with a few register tokens to be good alone, then train them on together
+with nothing frozen, and let them exchange \emph{only their register tokens}. The question:
+\textbf{does hearing each other's registers during the second stage raise the group above the
+same experts trained on without hearing?}
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Two stages on separate images; the exchange is at two points.} Settings shared
+by every run.}
+\label{tab:settings}
+\begin{tabular}{@{}L{0.17\linewidth}L{0.78\linewidth}@{}}
+\toprule
+data & CIFAR-100: 25,000 images for stage 1, 20,000 other images for stage 2, 5,000
+  \emph{validation} images used for no training, and the 10,000 \emph{test} images \\
+experts & three ViTs: 12 blocks, 96 channels, 4$\times$4 patches. An expert's \emph{stream}
+  has 69 rows: a class token, 4 register tokens, 64 patches. 1,363,396 weights each \\
+stage 1 & each expert trained apart on the 25,000 images, from its own start and with its own
+  order of the data: AdamW, peak rate 1e-3 on a cosine schedule that ends at zero, 200
+  epochs, batch 256, crop and flip \\
+stage 2 & the three trained on together on the 20,000 new images, every weight unfrozen, with
+  the same settings at another peak rate and length (a \emph{recipe};
+  Section~\ref{sec:step0}). Each expert is
+  trained by its own cross-entropy loss; there is no loss on the group's answer \\
+exchange & after block 4 and after block 8, added to the stream; every added map starts at
+  zero, so before stage 2's first step every arm answers exactly as the pre-trained experts \\
+the group's answer & the class with the highest probability after averaging the three
+  experts' probabilities \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Register tokens.} A register token (Darcet et al.\ 2024) is one more row of the
+ViT's stream: a learned vector, the same for every image where the stream starts, that the
+blocks can write to and read from like any other row. The answer is read from the class
+token, never from a register. Here they sit right after the class token and have no position
+entry, as in the code published with that paper.
+
+\paragraph{The exchange over registers.} Notation, used throughout: $i$ and $j$ index experts;
+$p$ is an exchange point; $r_{i,p,k}$ is expert $i$'s register row $k$ at point $p$ for one
+image ($k=1,\dots,4$), a vector of $C=96$ channels. Expert $i$ has a \emph{write} $W_{i,p}$, a
+linear map from $C$ to $C$ channels with a bias, the same for its four registers, starting at
+zero. At each point every expert adds to each of its register rows the map of what it
+\emph{hears} there, which is its own register (\self) or the experts' average (\mean):
+\begin{equation}
+r_{i,p,k} \;\leftarrow\; r_{i,p,k} + W_{i,p}\, h_{i,p,k},
+\qquad
+h_{i,p,k} =
+\begin{cases}
+r_{i,p,k} & \text{\self: it hears itself}\\[3pt]
+\dfrac{1}{|K_i|}\displaystyle\sum_{j\in K_i} r_{j,p,k} & \text{\mean: it hears the average}
+\end{cases}
+\label{eq:exchange}
+\end{equation}
+$K_i$ is the set of experts that $i$ hears on this image: all three, itself included. In
+arms with \emph{message dropout}, each other expert is left out of $K_i$ with probability
+0.3 per training image (the rate that worked for experts trained together); at evaluation
+everyone is heard. No other row of the stream is
+touched: the patches and the class token can pick up what was heard only by attending to the
+registers in the blocks that follow (Figure~\ref{fig:setting}). \emph{Over every position},
+the comparison setting of Sections~\ref{sec:step1} and~\ref{sec:step2}, the same is done to
+all 69 rows, each row hearing the row at its own position; there an expert has two maps per
+point, one for its class token and registers and one for its 64 patch rows.
+
+The work has three parts, 376 stage-2 runs in all: the pre-trained experts measured and the
+stage-2 recipe searched with nobody hearing (Section~\ref{sec:step0}, 96 runs); hearing
+through linear maps (Section~\ref{sec:step1}, 200 runs); an MLP in place of the linear map
+(Section~\ref{sec:step2}, 80 runs).
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/setting.pdf}
+\caption{\tldr{In stage 2 an expert hears the others at two points, in its register rows
+only.} What it hears there (its own registers, or the experts' average) goes through a map
+that starts at zero and is added to its four register rows; the rest of its stream passes
+unchanged.}
+\label{fig:setting}
+\end{figure}
+
+\FloatBarrier
+\section{What is compared, and how it is read}
+\label{sec:read}
+
+\paragraph{Three kinds of arm.} Toy example: three experts look at one image of a truck.
+Under \keep{} each trains on as it was, with no added map. In a \emph{twin} (\self) each
+adds a map of its own rows to its own rows: it has the added weights and nothing from the
+others. In an \emph{arm that hears} each adds a map of the average of the three experts'
+rows. So arm minus twin is what hearing the others adds beyond the added weights, and arm
+minus \keep{} is whether the whole thing beats doing nothing special. All arms of a trial
+seed start from the same three pre-trained experts; an arm and its twin also see the same
+batches, in the same order, with the same crops. \keep{} is trained the usual way, each
+expert on its own order of the data.
+
+\paragraph{What is measured.} Every run is read at its last epoch, where the schedule has
+brought the rate to zero.
+\begin{description}[leftmargin=1.2em,itemsep=1pt]
+\item[The group's accuracy,] on test and on validation.
+\item[One expert's accuracy:] the share of images an expert answers correctly alone,
+  averaged over the three experts.
+\item[Agreement:] the share of pairs of experts that give the same answer to an image,
+  averaged over images. It is 47.9\% for the pre-trained experts (Table~\ref{tab:stage2});
+  the higher it is, the less the average has to gain: at 100\% the group answers exactly as one
+  expert does.
+\item[Hearing switched off:] the trained group is run once more with each expert hearing
+  only itself, through the same trained maps, and its validation accuracy is compared with
+  the group as trained. Zero means the group does not use what it hears, whatever its
+  accuracy; it is a probe of the trained group, not another trained arm.
+\item[Other image's senders:] the same probe with each expert hearing the other experts'
+  rows from another image. If this costs as much as switching hearing off, what matters is
+  what the others carry about \emph{this} image. Both probes were run on validation images only; they compare
+  the trained group with itself and take no part in the comparison of arms on test.
+\item[What the maps add:] the size (root mean square) of what is added, over the size of
+  the rows it is added to, averaged over experts and validation images, per exchange point.
+  It is 0\% before stage 2.
+\item[Training images:] one expert's accuracy on 5,000 fixed stage-2 training images and on
+  5,000 fixed stage-1 training images, without crops: how far stage 2 fits its own images
+  and how much of stage 1 is kept.
+\end{description}
+
+\paragraph{Differences.} A difference is the mean over trial seeds of the paired difference,
+in points, with the number of trial seeds on which it is above zero in brackets:
+``$+0.11$ (9)'' on ten trial seeds means 0.11 points higher on average and higher on 9 of
+the 10. How small a difference shows depends on how much the paired difference varies from
+one trial seed to the next. Toy example: if an arm's difference from its twin has a standard
+deviation of 0.1 points across ten trial seeds, its mean is known to about
+$0.1/\sqrt{10} \approx 0.03$ points, so a true difference of 0.1 would stand out; with a
+standard deviation of 0.3 it would not. The standard deviations measured are given with
+Table~\ref{tab:hearing} and Figure~\ref{fig:forms}.
+
+\section{Before any arm hears: the pre-trained experts, their registers, and stage 2 alone}
+\label{sec:step0}
+
+Before any arm hears, three things were measured: where the experts stand after stage 1,
+whether they use their registers, and which stage-2 recipe to compare arms at.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{With nobody hearing, stage 2 lifts the group by 5.8 to 6.7 points on test; the short
+recipe ends higher than the long one.} \keep{} at the two recipes used from
+Section~\ref{sec:step1} on; means over trial seeds 5 to 14, in \%. Training-image columns:
+one expert on 5,000 fixed training images of each stage.}
+\label{tab:stage2}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{group} & one expert, & agreement, & \multicolumn{2}{c}{training images of} \\
+ & test & validation & test & test & stage 1 & stage 2 \\
+\midrule
+\rows{tables/stage2.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The stage-2 recipe.} No earlier run trained these experts on, so the peak rate and
+the length were searched on the two arms that hear nobody: \keep{} and the twin over the
+registers, on trial seeds 0 to 2, which no later comparison uses
+(Table~\ref{tab:calibration}).
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{No recipe ends above 55.9\%: the best cells of four rates are within a point
+of each other, and longer or shorter runs end lower.} The group's validation accuracy at
+the last epoch, in \%, \keep{} / twin over the registers; means over trial seeds 0 to 2.
+Across its three trial seeds a cell's standard deviation is 0.1 to 0.7 points (median 0.3).
+The 3- and 5-epoch cells were run last, at the two higher rates only.}
+\label{tab:calibration}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+peak rate & 3 epochs & 5 epochs & 10 epochs & 30 epochs & 100 epochs \\
+\midrule
+\rows{tables/calibration.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent
+The level reached is flat across recipes: 54.9\% to 55.9\% at 1e-3 for 5 or 10 epochs, 3e-4
+for 10, 1e-4 for 30, and 3e-5 for 100, and lower on either side. Three trial seeds do not
+tell apart cells within about half a point. Two recipes were taken for the
+comparison: \textbf{3e-4 for 10 epochs} (the twin's best cell, 55.7\%, level with \keep's
+best, 55.9\% at 1e-3 for 10 epochs; 790 steps) and \textbf{3e-5 for 100 epochs} (7,900 steps), so that a null
+result at the short recipe cannot be put down to the maps having had too little time. On the
+ten later trial seeds the short recipe ends 0.9 points above the long one
+(Table~\ref{tab:stage2}).
+
+\paragraph{Do the pre-trained experts use their registers?} Two checks on the experts after
+stage 1, on validation images. First, at an exchange point an expert's registers are swapped
+for those of another image and the rest of the expert runs on
+(Table~\ref{tab:reguse}). Second, a linear map from the rows to the class is fitted on the
+stage-2 images and its accuracy read on validation: what another expert could read there
+(Table~\ref{tab:readout}; chance is 1\%).
+
+\begin{table}[H]
+\small
+\begin{minipage}[t]{0.45\linewidth}
+\centering
+\caption{\tldr{Swapping an expert's registers changes its accuracy by under 0.2 points.}
+One expert alone (44.4\% untouched) with rows of its stream swapped for another image's:
+change of accuracy in points, and share of answers that change. Validation, trial seeds 0
+to 2.}
+\label{tab:reguse}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+after & rows swapped & accuracy & answers \\
+\midrule
+\rows{tables/registers_use.tex}
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.52\linewidth}
+\centering\setlength{\tabcolsep}{4.5pt}
+\caption{\tldr{At the two exchange points the registers hold about as much about the
+class as the class token.}
+Validation accuracy, in \%, of a linear readout of the class from rows of one expert's
+stream; ``one register'' is the readout from one register row, averaged over the four.
+Trial seeds 0 to 2.}
+\label{tab:readout}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & four & one & class & mean of \\
+after & registers & register & token & patches \\
+\midrule
+\rows{tables/registers_readout.tex}
+\bottomrule
+\end{tabular}
+\end{minipage}
+\end{table}
+
+\noindent
+\emph{Reading.} What a sender has in its registers is worth hearing: at both exchange points
+they read out the class about as well as its class token (28.2\% and 34.5\% against 25.6\%
+and 35.0\%). But the receiver barely reads its own registers: another image's registers
+change 8\% of its answers and under 0.2 points of its accuracy, less than swapping four of
+its 64 patches. So whatever is written into the registers changes little until stage 2
+teaches the expert to read them.
+
+\section{Hearing through linear maps}
+\label{sec:step1}
+
+\paragraph{The arms.} Ten arms, each at both recipes on trial seeds 5 to 14 (200 runs):
+\keep, five arms that hear (Table~\ref{tab:forms}), and four twins. The two register arms
+with one map share one twin: a twin hears only itself, so it has nobody to leave out.
+\emph{A map per sender} gives receiver $i$ one map $W_{i,j,p}$
+for each sender $j$, and replaces Eq.~\eqref{eq:exchange} by
+\begin{equation}
+r_{i,p,k} \;\leftarrow\; r_{i,p,k} + \frac{1}{|K_i|}\sum_{j\in K_i} W_{i,j,p}\, r_{j,p,k}.
+\end{equation}
+\emph{Reading:} one map of an average assumes that a direction of a register means the same
+in every expert. Experts trained apart give no reason to think so, and work that joins
+networks trained apart puts a learned linear layer between them (Bansal et al.\ 2021). The
+twin of this arm puts its own register through the same three maps, and loses a map
+whenever the arm would lose a sender.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Five forms of hearing through linear maps: three over the registers, two over
+every position.} The first form is the setting as proposed. The two over every position
+are the exchange that worked for experts trained together, started from experts trained
+apart: if the register arms show nothing, they say whether it is the registers or the two
+stages. ``Left out alike'': the twin loses a map whenever the arm would lose that sender. Added
+weights are for three experts and two exchange points, beside the experts'
+4,090,188.}
+\label{tab:forms}
+\begin{tabular}{@{}L{0.20\linewidth}L{0.19\linewidth}L{0.15\linewidth}L{0.22\linewidth}r@{}}
+\toprule
+rows exchanged & map & message dropout & its twin hears itself through & added weights \\
+\midrule
+registers & one per expert & none & the same map & 55,872 (1.4\%) \\
+registers & one per expert & 0.3 & the same map & 55,872 (1.4\%) \\
+registers & one per expert and sender & 0.3 & the same maps, left out alike & 167,616 (4.1\%) \\
+every position & one per expert & 0.3 & the same map & 111,744 (2.7\%) \\
+every position & one per expert and sender & 0.3 & the same maps, left out alike & 335,232 (8.2\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Rule, written before the runs.} An arm that hears passes at a recipe if (a) arm
+minus twin on test is above zero on average and on at least 8 of the 10 trial seeds, (b) the
+same holds on validation, and (c) its test accuracy is not below \keep's. Ten comparisons
+are read (five arms, two recipes); for an arm no different from its twin (each trial seed a fair
+coin) the chance of 8 of 10 or more is 5.5\% on test alone (and about 4 in 10 that at least
+one of ten independent comparisons does so), so a single pass would need new trial seeds before being called a
+result. The rule asks only for a consistent sign, so it can pass a small effect;
+for scale, the gain confirmed for experts trained together was 1.13 points.
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{4.2pt}
+\caption{\tldr{Every arm ends within 0.32 points of every other at the short recipe and
+within 0.19 at the long one.} The group's test accuracy, in \%, means over trial seeds 5 to
+14 at the last epoch. ``Maps add'': the size of what the maps add over the size of the rows
+they are added to, in \%, after block 4 / after block 8, on validation.}
+\label{tab:levels}
+\begin{tabular}{@{}L{0.42\linewidth}rcrc@{}}
+\toprule
+ & \multicolumn{2}{c}{3e-4 for 10 epochs} & \multicolumn{2}{c}{3e-5 for 100 epochs} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+ & group, test & maps add & group, test & maps add \\
+\midrule
+\rows{tables/levels.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{\tldr{Over the registers every difference from the twin (group, one expert,
+agreement) is within 0.07 points of zero; over every position each expert gains, the experts agree more, and the group gains
+about 0.1.} Paired
+differences in points over trial seeds 5 to 14; in brackets, how many of the ten are above
+zero. Arm minus \keep{} is on test. The last two columns are the probes of
+Section~\ref{sec:read} on the trained arm that hears, on validation: hearing switched off,
+and each expert hearing the other experts' rows from another image, each minus the group
+as trained. Across the ten trial seeds, arm minus twin on the group's test accuracy has a
+standard deviation of 0.05 to 0.14 points; arm minus \keep{} 0.28 to 0.34 at the short
+recipe and 0.10 to 0.14 at the long one.}
+\label{tab:hearing}
+\begin{tabular}{@{}L{0.295\linewidth}rrrrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{arm minus twin} & arm minus & \multicolumn{2}{c}{trained group} \\
+\cmidrule(lr){2-5}\cmidrule(l){7-8}
+ & group, & group, & expert, & agree, & \texttt{keep-} & hearing & other \\
+ & test & valid. & test & test & \texttt{training} & off & senders \\
+\midrule
+\rows{tables/hearing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What the tables say.}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{No arm passes the rule} at either recipe. Of the ten comparisons, three meet
+  part (a): the map per sender over every position at both recipes ($+0.11$ and $+0.13$ on
+  test, 9 and 10 of 10 trial seeds) and one map over every position at the long recipe
+  ($+0.15$, 9 of 10). All three miss part (b) by one trial seed (7 of 10 on validation). One
+  comparison meets (b) and not (a): one map over every position at the short recipe. Part
+  (c) is met by the four comparisons over every position and by none over the registers.
+\item \textbf{Over the registers, hearing changes nothing.} The three arms are within 0.05
+  points of their twins on test and on validation, at both recipes
+  (Table~\ref{tab:hearing}), and so is one expert's accuracy. Switching hearing off, or
+  handing each expert the others' registers from another image, moves the trained group by
+  0.05 points or less. The maps are not idle: they add 11\% to 18\% of the size of the
+  register rows (Table~\ref{tab:levels}). Ten trial seeds would show a difference of 0.1
+  points here: the standard deviation of arm minus twin is 0.05 to 0.13 points for these
+  three arms (Figure~\ref{fig:forms}), so each mean is known to about 0.04 points or better.
+\item \textbf{Over every position the experts use what they hear, each expert gains, and the
+  group gains about 0.1 points.} Switching hearing off costs 0.17 to 0.37 points, and handing each expert the others' rows
+  from another image costs about the same (0.12 to 0.44): what is used is what the others
+  carry about this image. Hearing only itself is not a new condition for these arms: with
+  message dropout an expert hears only itself on 9\% of training images. One expert
+  is 0.16 to 0.40 points above the twin's, on 9 or 10 of 10 trial seeds, and agreement is
+  0.55 to 1.10 points higher on all ten. The group is $+0.01$ to $+0.15$ on test.
+\item \textbf{Against \keep{} no arm is clearly ahead.} The largest difference is $+0.22$
+  (8 of 10) for the map per sender over every position at the short recipe; at the long
+  recipe the same arm is at $+0.05$. This comparison is the noisier one, with a standard
+  deviation of about 0.3 points at the short recipe (caption of Table~\ref{tab:hearing}).
+\end{enumerate}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figures/forms.pdf}
+\caption{\tldr{Over the registers what is heard is not used in any form; over every
+position it is used and the group gains little.} One dot per trial seed (their number in brackets),
+the bar and the number at the right are the mean. Left pair: the group's test accuracy, arm
+that hears minus its twin. Right pair: the trained group's validation accuracy with hearing
+switched off minus as trained. The MLP forms are those of Section~\ref{sec:step2}. Standard
+deviation across trial seeds of the left pair's differences: 0.05 to 0.14 points for the
+forms with ten trial seeds, 0.05 to 0.28 for the MLP forms with five.}
+\label{fig:forms}
+\end{figure}
+
+\FloatBarrier
+\section{An MLP in place of the linear map}
+\label{sec:step2}
+
+\paragraph{The part.} The project lead asked what happens if what is heard passes through
+an MLP before it is added, with one MLP per expert or one shared. In place of the map
+$W_{i,p}$ of Eq.~\eqref{eq:exchange}:
+\begin{equation}
+r_{i,p,k} \;\leftarrow\; r_{i,p,k} + U_{i,p}\,\operatorname{GELU}\!\big(D_{i,p}\,\operatorname{LN}(h_{i,p,k})\big),
+\end{equation}
+with $\operatorname{LN}$ a layer normalisation, $D$ a linear map from 96 to 384 channels and
+$U$ a linear map back whose weights and bias start at zero, so stage 2 still starts exactly
+at the pre-trained experts. This is the shape of the ViT's own MLP, placed where adapters
+place theirs: on a sublayer's output before it is added back, starting near zero (Houlsby et
+al.\ 2019; Chen et al.\ 2022), with the four-times width of the feed-forward layers that
+Flamingo adds after its new attention layers (Alayrac et al.\ 2022). \emph{Per expert}, each
+expert has its own $U_{i,p}, D_{i,p}$; \emph{shared}, the three experts use one $U_p, D_p$
+at each point, trained by all three losses.
+
+\paragraph{The arms.} Eight arms: over the registers or over every position, one MLP per
+expert or one shared, hearing the average with message dropout 0.3 or hearing itself (the
+twin, with the same MLP). The twin matters more here than for a linear map, because the MLP
+adds real capacity: over the registers 446,400 weights in all with one MLP per expert and
+148,800 with a shared one, and twice that over every position (10.9\%, 3.6\%, 21.8\% and
+7.3\% of the experts' weights). They
+ran at both recipes on trial seeds 5 to 9, from the same pre-trained experts as Section~\ref{sec:step1} (80
+runs), so Section~\ref{sec:step1}'s arms with one linear map on those trial seeds are their linear
+references.
+
+\paragraph{Rule, written before the runs.} A first look on five trial seeds: an MLP arm goes
+on to ten trial seeds if it is at least 0.5 points above its twin on test on average and
+above it on at least 4 of the 5, at either recipe. With five trial seeds and a standard
+deviation of up to 0.28 points (Figure~\ref{fig:forms}), a mean is known to about 0.1 points: differences under about 0.2
+are not told apart.
+
+\begin{table}[H]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{\tldr{No MLP arm reaches the first-look rule; over the registers the trained group
+still answers the same with hearing switched off, and over every position the lead over the
+twin appears only at the long recipe.} Paired differences in points over trial seeds 5 to 9; in brackets, how many of
+the five are above zero. Rows in italics: Section~\ref{sec:step1}'s arms with one linear map and message
+dropout, on the same five trial seeds. ``Maps add'' as in Table~\ref{tab:levels}, in \%.}
+\label{tab:mlp}
+\begin{tabular}{@{}L{0.345\linewidth}rrrrrc@{}}
+\toprule
+ & \multicolumn{4}{c}{arm minus twin} & hearing & maps \\
+\cmidrule(lr){2-5}
+ & group, & group, & expert, & agree, & off, & add, \\
+ & test & valid. & test & test & valid. & valid. \\
+\midrule
+\rows{tables/mlp.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{\tldr{At the long recipe the twin with an MLP ends below \keep{} and below the
+linear twin; the arm that hears ends level with the linear arm that hears.} Paired
+differences on test in points over trial seeds 5 to 9 (how many of five above zero), for
+the twin and for the arm that hears (``arm''). The linear counterpart is Section~\ref{sec:step1}'s arm with
+one linear map over the same rows: the linear twin for a twin, the linear arm that hears
+for an arm. Last two columns: the twin's accuracy, one expert, on the fixed training images of each stage,
+in \%; under \keep{} on these five trial seeds they are 75.7 and 92.3 at the short recipe
+and 80.1 and 95.0 at the long one.}
+\label{tab:source}
+\begin{tabular}{@{}L{0.345\linewidth}rrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{minus \keep} & \multicolumn{2}{c}{minus its linear} & \multicolumn{2}{c}{twin, training} \\
+ & & & \multicolumn{2}{c}{counterpart} & \multicolumn{2}{c}{images of} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+ & twin & arm & twin & arm & stage 2 & stage 1 \\
+\midrule
+\rows{tables/mlp_source.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What the tables say.}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{No arm goes on.} The largest arm minus twin on test is $+0.37$; the rule asked
+  for $+0.5$.
+\item \textbf{Over the registers an MLP does not make the experts use what they hear.}
+  Switching hearing off moves the trained group by 0.05 points or less, as with the linear
+  map, although the MLP adds more: 20\% to 30\% of the size of the register rows at the long
+  recipe against 11\% (Table~\ref{tab:mlp}). The two leads over a twin at the long recipe,
+  $+0.15$ (5 of 5) and $+0.08$ (4 of 5), are of the kind described in item 3 below: the twins end
+  0.28 and 0.15 points below \keep{} and the arms 0.13 and 0.07 below it
+  (Table~\ref{tab:source}).
+\item \textbf{Over every position at the long recipe the arm that hears leads its twin, and
+  it is the twin that ends lower.} Arm minus twin is $+0.37$ per expert and $+0.23$ shared,
+  on 5 of 5 trial seeds. But the twin is 0.45 and 0.35 points below \keep{} (0 of 5) and
+  0.22 and 0.12 below the linear twin, while the arm that hears is 0.05 and 0.10 below the
+  linear arm that hears and 0.08 and 0.12 below \keep{} (Table~\ref{tab:source}). With the
+  MLP on its own stream an expert fits its stage-2 training images further (82.4\% against
+  80.1\% under \keep) and keeps less of stage 1 (92.9\% against 95.0\%). At the short recipe
+  arm minus twin is $+0.00$ and $-0.06$.
+\item \textbf{Through an MLP each expert gains more from hearing, and the group does not.}
+  Over every position one expert is 0.28 to 0.58 points above its twin's with an MLP, against
+  0.14 and 0.25 with the linear map on the same trial seeds, and agreement rises by 0.79 to
+  1.45 points against 0.53 and 0.56. At the long recipe switching hearing off costs 0.52
+  points per expert MLP against 0.13 linear; at the short recipe it costs no more than the
+  linear map's (0.30 against 0.42).
+\item \textbf{One MLP per expert or one shared:} over every position the shared one shows
+  the same pattern, smaller (at the long recipe $+0.23$ against $+0.37$ over its twin, and
+  hearing off $-0.39$ against $-0.52$), and the two arms that hear end within 0.1 points of
+  each other (their differences from the linear arm are $+0.03$ and $-0.07$ at the short
+  recipe, $-0.05$ and $-0.10$ at the long one).
+\item \textbf{No MLP arm ends above \keep{} at the long recipe} ($-0.07$ to $-0.13$, on 0 or
+  1 of 5 trial seeds); at the short recipe they are within 0.14 points of it.
+\end{enumerate}
+
+\noindent
+\emph{Hypothesis, not tested.} A part added on an expert's own stream lets the expert fit the
+stage-2 training images further over the long recipe, at a cost on test, and an expert that
+hears the others, with message dropout, does not pay that cost. What prompts it is item 3,
+and the same in small with the linear map over every position (the twin $-0.23$ against
+\keep, the arm that hears $-0.03$, Table~\ref{tab:source}).
+
+\section{How strong the answer is, and what is open}
+\label{sec:open}
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Over the registers: not used, in any form tried.} With hearing switched off
+  the trained group answers the same in all five forms at both recipes. For the three linear
+  forms the answer is firm: ten trial seeds, every arm within 0.05 points of its twin,
+  differences known to about 0.04 points. For the two MLP forms it rests on five trial seeds,
+  and their leads over the twin at the long recipe ($+0.15$ and $+0.08$) are not resolved:
+  the twin ends below \keep{} there, and the arm does not end above it.
+\item \textbf{Over every position: a small effect, not confirmed.} That the experts use what
+  they hear is supported by both probes (with hearing off the group is higher on 0 to 3 of
+  10 trial seeds, and the others' rows from another image cost as much). The group's
+  lead over its twin is about 0.1 points with a consistent sign on test, and misses the rule
+  on validation. Against \keep{} no arm is clearly ahead (Section~\ref{sec:step1}, item 4).
+\item \textbf{The MLP: a first look,} on five trial seeds; differences under about 0.2
+  points are not told apart.
+\end{itemize}
+
+\paragraph{Limits.} One family (ViT), one data set, experts at 45\% alone; four registers,
+one dropout rate; stage 2 on images the experts had not seen, so there was much to learn
+without hearing. Not tried:
+attention over the registers, other numbers of registers, pre-training that makes the
+experts read their registers, an MLP applied after the add, and an MLP write for experts
+trained together from scratch, the setting where hearing gave 1.13 points.
+
+\paragraph{Open, for the project lead.}
+\begin{enumerate}[leftmargin=*]
+\item Whether the registers line goes on. In the forms tried it is closed; giving the
+  registers something the experts must read would be a new design, not a setting of this one.
+\item Whether the map per sender over every position gets new trial seeds. It did not pass
+  the rule, and its size is a tenth of the gain for experts trained together.
+\item My choices, to confirm: four registers, each started from its own draw (the published
+  code starts them alike); one map shared by an expert's four registers; stage 1 on the same
+  25,000 images for all three experts; reading at the last epoch; both rules; and, in
+  Section~\ref{sec:step2}, the average kept as what is heard, the MLP in
+  place of the linear map and not beside it, and four times the width.
+\end{enumerate}
+
+\paragraph{References.} {\small Alayrac et al., \emph{Flamingo}, 2022. Bansal, Nakkiran and
+Barak, \emph{Revisiting model stitching to compare neural representations}, 2021. Chen et
+al., \emph{AdaptFormer}, 2022. Darcet et al., \emph{Vision transformers need registers},
+2024. Houlsby et al., \emph{Parameter-efficient transfer learning for NLP}, 2019.}
+
+\end{document}

@@ -1,0 +1,617 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[table]{xcolor}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\pt}{\,\to\,}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+
+\title{Where should a graft read and write?\\[0.4ex]
+\large A positions pilot for model grafting on the v4 testbed}
+\author{Prepared by Claude (agent report)}
+\date{27 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+In \emph{model grafting}, one frozen expert, the \emph{anchor}, sees the image and gives the
+answer; the other frozen experts, the \emph{obligates}, never see the image and take part
+only through a trained channel. The channel copies the anchor's internal stream at a
+\emph{read point} into each obligate, lets the obligates run their own blocks up to a
+\emph{write point}, and adds what they produce to the anchor's stream there. We trained the
+channel at all 21 pairs of read and write points between the embedding and block~12 of a
+12-block ResNet and a 12-block ViT on CIFAR-100, on three trial seeds (each a fresh group of
+three experts). Each graft was compared with a \emph{bypass}, the same channel with the
+obligates' blocks left out, so that graft $-$ bypass measures what running those blocks adds.
+\textbf{No position shows a consistent benefit from the obligates' blocks in either family,
+and the ResNet shows a consistent cost.} Over the 21 positions the ResNet graft is 0.17 points
+below its bypass on average, below it on average in every trial seed, and below it on every
+trial seed at 10 positions, where equal arms would give about 2.6. The ViT graft is level with its bypass on average ($+0.03$). Yet the
+obligates know things the anchor does not: on 21\% (ResNet) and 17\% (ViT) of test images the
+anchor is wrong and an obligate, shown the image, is right. Over the anchor alone, the bypass
+gains as much as the graft (ViT) or more (ResNet). On the images the channel trains on (measured during
+training), the graft corrects 1.6 points more answers, net, than its bypass in both families; on held-out
+images it is level or below, and after 30 epochs the first gap is wider and the held-out gains
+are negative. At the default position a plain average of the obligates did as well as
+attention or better, and the changes that 30 epochs and learning rates from $3\times10^{-4}$
+to $3\times10^{-3}$ made to the comparison could not be told apart from the spread over three
+trial seeds. We keep the default, block~4 $\to$ block~8, because no
+position does clearly better, not because the pilot picked it. Caveats: three trial seeds,
+groups of three experts, stitches that start from random weights, and, at the default position,
+a ViT comparison that depends on which epochs a run is read at.
+\end{abstract}
+
+\section{The question}\label{sec:question}
+
+The project studies \emph{experts}, networks trained separately and then frozen, joined by
+a trained \emph{channel} through which they exchange internal features. In a communicating
+ensemble every expert sees the image and the answer is \emph{bagging}'s: the average of the
+experts' predicted probabilities. Each expert's knowledge then reaches the answer with no
+communication at all, and in earlier studies a control in which each expert's channel heard
+only itself did as well as communicating.
+
+Model grafting removes that route. One expert, the \emph{anchor}, sees the image and alone
+gives the answer. The others, the \emph{obligates}, never see the image and their answers are
+never read; they can affect the answer only through the channel. Cut the channel and they
+contribute nothing, so the starting point is the anchor alone, not bagging.
+
+The right comparison is not the graft against the anchor alone. Training any channel on
+20,000 labelled images can raise the anchor's accuracy whether or not the obligates add
+anything. So each graft is compared with a \emph{bypass}: the same channel, trained the same
+way, with the obligates' blocks left out. Graft $-$ bypass is what running the obligates' blocks
+adds.
+
+The channel reads the anchor at one depth and writes back at a later one. This report asks
+\emph{where}: which read and write points let the obligates add the most to the anchor's
+accuracy. It also reports four checks made alongside: how much the obligates know that the
+anchor does not, how the channel's gain on its training images compares with its gain on
+held-out images, whether attention beats a plain average, and whether longer training or
+another learning rate changes the answer.
+
+\section{The graft}\label{sec:graft}
+
+\paragraph{Notation.} A group has $M = 3$ experts. Expert~0 is the anchor; the obligates are
+$j = 1, 2$. Every expert keeps one \emph{residual stream}: $x^{(i)}_0$ is expert $i$'s
+embedding of the image, block $\ell = 1, \dots, 12$ adds its output,
+$x^{(i)}_\ell = x^{(i)}_{\ell-1} + f^{(i)}_\ell\big(x^{(i)}_{\ell-1}\big)$, and the head reads
+$x^{(i)}_{12}$. The stream has $C$ channels at each of $P$ \emph{cells}: $C = 64$ at the
+$16\times16$ grid cells of the ResNet, $C = 96$ at the 65 tokens of the ViT (64 image patches
+and the class token). A \emph{point} is a depth in the stream: \emph{embed} ($\ell = 0$) or
+\emph{block~$k$} (after block $k$). The read point is $a$ and the write point is $d$, with
+$a < d$; the pair is the channel's \emph{position}.
+
+\paragraph{The pass.} The anchor runs the image as usual. Write $u = x^{(0)}_a$ for its stream
+at the read point and $z = x^{(0)}_d$ for its stream at the write point. A \emph{stitch}
+$S_j$ maps $u$ into obligate $j$'s stream, and the obligate runs its own blocks $a{+}1$ to $d$
+from there:
+\[
+x^{(j)}_a = S_j(u), \qquad r_j = x^{(j)}_d .
+\]
+As in model stitching (Bansal et al.\ 2021), the stitch's output replaces the obligate's own
+stream: its embedding, its blocks before $a$ and after $d$, and its head never run.
+$S_j$ is the same affine map from $C$ to $C$ channels at every cell: batch norm, a
+$1\times1$ convolution and batch norm for the ResNet (Bansal et al.'s stitch for convolutional
+networks), and a linear map applied to every token, class token included, for the ViT.
+
+The \emph{return} adds what the obligates produce to the anchor's stream at $d$, following
+CALM (Bansal et al.\ 2024), which lets a frozen language model attend to the internal states
+of other frozen models. Each obligate's stream first passes through its own projection,
+$s_{j,p} = F_j\, r_{j,p} + c_j$ at every cell $p$. Then every cell of the anchor
+attends over every cell of both obligates, with $h$ heads ($h = 2$ for the ResNet, 3 for
+the ViT, each of width 32; shown for one head):
+\[
+w_{p,(j,p')} = \operatorname*{softmax}_{(j,p')}
+\frac{(W^Q z_p) \cdot (W^K s_{j,p'})}{\sqrt{C/h}},
+\qquad
+\Delta_p = W^O \sum_{j,p'} w_{p,(j,p')}\, W^V s_{j,p'} .
+\]
+One softmax runs over all $2P$ obligate cells, so each anchor cell chooses both whom
+to listen to and where. There is no option to listen to neither obligate: the weights always
+sum to 1, and an unhelpful reply has to be removed by $W^V$ and $W^O$. The anchor continues from $z + \Delta$, and its head gives the answer.
+The other return, \emph{mean}, has no choosing: each anchor cell takes the average of the
+same cell in both obligates, $\Delta_p = W^O W^V \tfrac12 \sum_j s_{j,p}$.
+Figure~\ref{fig:graft} shows the whole pass.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/graft.pdf}
+\caption{The graft. The anchor alone sees the image. A stitch carries its stream $u$ at the
+read point into each obligate, which runs its own blocks $a{+}1$ to $d$; the return turns the
+obligates' streams $r_j$ into $\Delta$, added to the anchor's stream $z$ at the write point.
+The bypass (dashed) is the same channel with the obligates' blocks left out.}
+\label{fig:graft}
+\end{figure}
+
+\paragraph{The zero start.} $W^O$ starts at zero, so before training $\Delta = 0$ on every
+image and the graft's answers are exactly the anchor's own. The stitches and the other maps
+start from PyTorch's default random weights.
+
+\paragraph{What was decided and what was chosen.} Decided before the build: one stitch into
+every obligate with no gate, stitches starting from random weights, the class token passing
+through both stitches, CALM's attention with the mean as the other return, no option to listen
+to neither obligate, and block~4 $\to$ block~8 as the default position until a pilot placed
+it. Our choices: the stitches' form (Bansal et al.'s), heads of width 32 (the ViT's own), and
+the zero start, so that every run starts exactly at the anchor alone.
+
+\paragraph{The bypass.} The bypass keeps every part of the channel and leaves out the
+obligates' blocks: $r_j = S_j(u)$. It has exactly the graft's weights. The graft does
+\emph{not} contain the bypass. Each obligate block adds its own output to the stitched stream,
+and the channel's maps cannot take it back out. The ViT's blocks normalise their input, so its
+stitch can at best scale $S_j(u)$ up until the blocks' outputs are small beside it. In the
+ResNet, a block's output grows roughly in proportion to its input, so even that is not
+possible. Graft $-$ bypass therefore measures whether running the obligates' blocks helps the
+channel or gets in its way. A negative value means the channel does better without them,
+not that what the obligates know is harmful.
+
+\begin{table}[ht]
+\caption{The arms. All three share the experts, the stitches, the projections, the zero start
+and the training; they differ only in the return and in whether the obligates' blocks run.
+Parameter counts are for a group of three.}
+\label{tab:arms}
+\centering\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+arm & return & obligates' blocks $a{+}1$ to $d$ & \multicolumn{2}{c}{channel parameters} \\
+\cmidrule(l){4-5}
+ & & & ResNet & ViT \\
+\midrule
+graft & attention & run & 33,792 & 74,496 \\
+graft (mean) & mean & run & 25,472 & 55,872 \\
+bypass & attention & left out & 33,792 & 74,496 \\
+\midrule
+\multicolumn{3}{@{}l}{graft's channel, relative to the anchor's own parameters} & 3.8\% & 5.5\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Data.} CIFAR-100's training set is split per class into an \emph{expert split}
+(50\%, 25,000 images) that trains the experts, a \emph{joint split} (40\%, 20,000) that trains
+the channel, and a \emph{joint\_val split} (10\%, 5,000) that picks the epochs each run is
+read at. The 10,000 test images are used only for the reported numbers.
+
+\paragraph{Experts.} Both families have 12 blocks around a uniform stream: an isotropic
+pre-activation ResNet of width 64 (stream $64\times16\times16$), and a pre-norm ViT of width 96
+with $4\times4$ patches. Each is trained with its family's usual recipe from earlier v4 work:
+the ResNet for 100 epochs with SGD at learning rate 0.1, cosine schedule, weight decay
+$5\times10^{-4}$, batch 128; the ViT for 200 epochs with AdamW at $10^{-3}$, cosine schedule
+with 5\% warm-up, weight decay 0.05, label smoothing 0.1, batch 256. Both use crop and flip.
+
+\paragraph{Groups.} Each \emph{trial seed} trains a fresh pool of three experts with
+\emph{class skew}: each expert sees the expert split's classes in its own proportions, drawn
+from a Dirichlet distribution with $\alpha = 1$ over the 100 classes, so each has favourite
+classes and neglected ones. The group is the whole pool, and its first expert is the anchor,
+the same in every arm of that trial seed. Every comparison below is paired by trial seed.
+
+\paragraph{Training the channel.} Only the channel trains; the experts stay frozen. Adam at a
+constant learning rate of $10^{-3}$, batch 128, 10 epochs over the joint split.
+
+\paragraph{What ran.} Table~\ref{tab:sweep}. The read and write points are every pair $a < d$
+among embed, block~2, 4, 6, 8, 10 and 12: 21 \emph{positions}, from two blocks of the
+obligates ($a$ to $a{+}2$) to all twelve (embed to block~12). Because the learning rate is
+constant and the seeds are shared, a 30-epoch run at $10^{-3}$ repeats its 10-epoch run for
+the first 10 epochs, then continues. All 294 runs come from one version of the code, and all
+finished.
+
+\begin{table}[ht]
+\caption{The runs. Each line runs both families on trial seeds 0, 1 and 2. The first line is
+the \emph{positions sweep}.}
+\label{tab:sweep}
+\centering\small
+\begin{tabular}{@{}lllllr@{}}
+\toprule
+purpose & arms & positions & epochs & learning rate & runs \\
+\midrule
+where to read and write & graft, bypass & all 21 & 10 & $10^{-3}$ & 252 \\
+attention or mean & graft (mean) & block~4 $\to$ block~8 & 10 & $10^{-3}$ & 6 \\
+training length and rate & graft, bypass & block~4 $\to$ block~8 & 30 & $3\times10^{-4}$, $10^{-3}$, $3\times10^{-3}$ & 36 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What we measure}\label{sec:measure}
+
+\subsection{What is optimised}
+
+The channel's loss is the cross-entropy of the anchor's answer after grafting, on a batch of
+$B$ joint-split images with labels $y_n$:
+\[
+\mathcal{L} = -\frac{1}{B} \sum_{n=1}^{B} \log \pi^{\text{post}}_{n,\,y_n},
+\]
+where $\pi^{\text{post}}_{n}$ is the anchor's predicted probability vector for image $n$ with
+the channel in place. Gradients reach every part of the channel, the stitches through the
+obligates' frozen blocks; no expert's weights change. Nothing else below is optimised.
+
+\subsection{A run's accuracy and the comparisons}
+
+Every run is evaluated before training and after each epoch. It is reduced to one number by
+the testbed's rule, fixed before these runs: take $t^\star$, the epoch with the highest
+joint\_val accuracy; take $\mathcal{T}$, the five epochs centred on it (shifted inward near
+either end of the run); the run's accuracy is
+\[
+A = \operatorname*{median}_{t \in \mathcal{T}} \mathrm{acc}_{\text{test}}(t).
+\]
+joint\_val picks the epochs and test is only read. $A_0$ is the test accuracy before
+training, which by the zero start is the anchor's own: the \emph{anchor alone}.
+
+We compare arms within a trial seed, in accuracy points (percentage points of test images):
+\emph{graft $-$ alone} is $A_{\text{graft}} - A_0$, \emph{bypass $-$ alone} is
+$A_{\text{bypass}} - A_0$, and \emph{graft $-$ bypass} is $A_{\text{graft}} - A_{\text{bypass}}$,
+each then averaged over the three trial seeds.
+
+\paragraph{Reading many positions on three trial seeds.} Suppose that at some position the
+graft and its bypass are equally good. Each trial seed's graft $-$ bypass is then as likely
+to fall above 0 as below, so all three fall above 0 with probability $1/8$, and all three below
+with probability $1/8$. Over 21 positions about $21/8 \approx 2.6$ would be above on all three
+trial seeds by chance, and about 2.6 below. The positions share the same three groups of
+experts, so they are not independent, and the count is a guide rather than a test.
+
+\subsection{What the obligates know}
+
+Two measures, computed once per trial seed with nothing trained, show how much the obligates
+know that the anchor does not: \emph{bagging}'s test accuracy, with all three experts shown the
+image; and the share of test images on which the anchor's answer is wrong and at least one
+obligate's answer, when the obligate is shown the image, is right. Both let the obligates see
+the image, which a graft never does, so they measure what the obligates know, not what a graft
+can reach.
+
+\subsection{Monitored only}\label{sec:monitored}
+
+Write $\hat y^{\text{pre}}_n$ for the anchor alone's answer on image $n$ and
+$\hat y^{\text{post}}_n$ for the graft's. Then
+\begin{align*}
+\code{corrected} &= \operatorname*{mean}_n \big[\hat y^{\text{pre}}_n \ne y_n \text{ and } \hat y^{\text{post}}_n = y_n\big],\\
+\code{corrupted} &= \operatorname*{mean}_n \big[\hat y^{\text{pre}}_n = y_n \text{ and } \hat y^{\text{post}}_n \ne y_n\big],
+\end{align*}
+and $\code{net} = \code{corrected} - \code{corrupted}$, which is exactly the change in
+accuracy. On joint\_val and test they are measured by a full pass after each epoch. On the
+joint split, the images the channel trains on, they are measured over each epoch's batches
+as the channel was at each batch, with the ResNet stitch's batch norms using batch
+statistics; we call these the \emph{training images}.
+
+One statistic describes the channel itself: \code{inj_spread}, the share of $\Delta$ that
+differs between images, $\lVert \Delta - \bar\Delta \rVert / \lVert \Delta \rVert$, with
+$\Delta$ stacked over the images and $\bar\Delta$ its mean over them. At 0 the channel adds the
+same shift to every image. These statistics are read at each run's last epoch, not at the
+epochs the run's accuracy uses.
+
+\section{Results}\label{sec:results}
+
+\subsection{The obligates know what the anchor does not}
+
+Table~\ref{tab:known}. Bagging is 9.2 points above the anchor alone for the ResNet and 5.8
+for the ViT, and on 20.8\% and 17.0\% of test images the anchor is wrong while an obligate is
+right. There is plenty for the obligates to add, if the channel can carry it.
+
+\begin{table}[ht]
+\caption{What the obligates know, on test: accuracy (\%) of each expert alone and of bagging,
+and the share of images (\%) on which the anchor is wrong and at least one obligate is right.
+Bagging and the last column let the obligates see the image, which a graft never does.}
+\label{tab:known}
+\centering\small
+\begin{tabular}{@{}llrcr>{\raggedleft}p{1.7cm}>{\raggedleft\arraybackslash}p{2.3cm}@{}}
+\toprule
+ & trial seed & anchor alone & obligates alone & bagging & bagging $-$ anchor alone & anchor wrong, an obligate right \\
+\midrule
+\rows{tables/known.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{No position shows a consistent benefit}\label{sec:positions}
+
+Table~\ref{tab:positions} gives graft $-$ bypass at every position.
+\begin{itemize}
+\item \textbf{ResNet.} The graft is below its bypass by 0.17 points on average and is above it
+in only 15 of the 63 paired runs. It is below on all three trial seeds at 10 positions and
+above on all three at one (embed $\to$ block~4, by 0.05), against about 2.6 each if the arms
+were equal.
+It is below on average in every trial seed (Table~\ref{tab:byseed}). The more of the
+obligates' blocks run, the further below it is: $-0.09$ for spans of two or four blocks,
+$-0.18$ to $-0.27$ for spans of six to twelve (Table~\ref{tab:grouped}, in the appendix).
+\item \textbf{ViT.} The graft is level with its bypass on average ($+0.03$) and above it in 31
+of 63 paired runs. Three positions are above on all three trial seeds and four below, about
+what equal arms would give. Reads at embed to block~4 look better than later reads
+(Table~\ref{tab:grouped}), but this rests on one group: over the 11 positions that read at embed
+to block~4 and write at block~4 to block~10, graft $-$ bypass is $+0.47$ on trial seed~0 and
+only $+0.07$ and $+0.12$ on the other two (Table~\ref{tab:byseed}). At the default position the
+ViT result also depends on which epochs a run is read at (Section~\ref{sec:limits}).
+\end{itemize}
+So no read or write point stands out. We keep the default, block~4 $\to$ block~8, because no
+position does clearly better, not because the pilot picked it: the default is not shown to be
+good, only not shown to be worse than the others, and its ResNet result is close to the
+average over positions; there, graft $-$ bypass is
+$-0.11 \pm 0.05$ for the ResNet and $+0.19 \pm 0.32$ for the ViT. Keeping it assumes that what
+needs to change is the channel, not where it sits (Section~\ref{sec:next}). Every position's
+numbers, with their spread over trial seeds, are in Appendix~\ref{app:every}.
+
+\begin{table}[ht]
+\caption{Graft $-$ bypass in test-accuracy points, mean over three trial seeds. Rows: read
+point $a$; columns: write point $d$. Shaded and bold: the same sign on all three trial seeds.}
+\label{tab:positions}
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ResNet & block~2 & block~4 & block~6 & block~8 & block~10 & block~12 \\
+\midrule
+\rows{tables/positions_resnet.tex}
+\midrule
+ViT & block~2 & block~4 & block~6 & block~8 & block~10 & block~12 \\
+\midrule
+\rows{tables/positions_vit.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\caption{Graft $-$ bypass in test-accuracy points, averaged over positions, by trial seed;
+and how many of the paired runs (one per position and trial seed) have the graft above its
+bypass.}
+\label{tab:byseed}
+\centering\small
+\begin{tabular}{@{}l>{\raggedright}p{5.4cm}rrrrr@{}}
+\toprule
+ & positions & seed 0 & seed 1 & seed 2 & mean & runs above 0 \\
+\midrule
+\rows{tables/by_seed.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The bypass gains as much as the graft, or more}
+
+Against the anchor alone, the ViT graft gains between 0.40 and 2.21 points depending on the
+position, and its bypass between 0.22 and 1.96; averaged over the 21 positions the two gain
+1.11 and 1.08 (Table~\ref{tab:gains}). The ResNet graft ranges from $-0.80$ to $+0.42$ and
+averages $+0.00$, while its bypass averages $+0.17$. A trained channel that never runs the
+obligates' blocks does as well as one that does, or better. In metric terms this is the
+pattern of the earlier control in which each expert's channel heard only itself.
+
+\begin{table}[ht]
+\caption{Gains over the anchor alone in test-accuracy points: the range and mean over the 21
+positions (mean over trial seeds at each), and the default position (mean $\pm$ standard
+deviation over trial seeds).}
+\label{tab:gains}
+\centering\small
+\begin{tabular}{@{}lllllll@{}}
+\toprule
+ & \multicolumn{2}{c}{graft $-$ alone} & \multicolumn{2}{c}{bypass $-$ alone} & \multicolumn{2}{c}{block~4 $\to$ block~8} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+ & range & mean & range & mean & graft $-$ alone & bypass $-$ alone \\
+\midrule
+\rows{tables/gains.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The channel gains on its training images, not on held-out ones}
+
+Both arms are measured the same way on each split, so comparing them within a split is like
+for like. The training-image figures are taken during each epoch (Section~\ref{sec:monitored}), so their
+levels are not comparable with the held-out ones. On the training images, the graft corrects
+more answers than its bypass: after 10 epochs,
+averaged over all positions, its net gain is 3.86 points against 2.24 for the ResNet, and
+7.52 against 5.91 for the ViT, about 1.6 points more in both families (Table~\ref{tab:fit}).
+On joint\_val and test the graft ties or loses. Figure~\ref{fig:fit} follows the default
+position over 30 epochs: the gain on the training images keeps rising, faster with the
+obligates' blocks than without, while the gain on test images peaks within the first ten
+epochs and then falls below the anchor alone. At epoch 30 the ResNet graft is 13.57 points up
+on its training images and 2.61 down on test.
+
+\begin{table}[ht]
+\caption{Net gain (corrected $-$ corrupted, \% of images) at each run's last epoch: on the
+training images (the joint split, measured during the epoch), on joint\_val and on test. Means
+over runs. Within a column the graft and its bypass are measured alike; levels across columns
+are not comparable.}
+\label{tab:fit}
+\centering\small
+\begin{tabular}{@{}lllrrrr@{}}
+\toprule
+ & runs read & arm & runs & training images & joint\_val & test \\
+\midrule
+\rows{tables/fit.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/fit.pdf}
+\caption{Net gain per epoch at block~4 $\to$ block~8 with learning rate $10^{-3}$, for 30 epochs:
+mean over three trial seeds, band from the lowest to the highest. Top: the training images,
+measured during each epoch. Bottom: test. The first 10 epochs are the positions sweep's runs.
+Curves average over seeds at each epoch, so they differ from the tables, which read each run
+at its own best joint\_val epochs.}
+\label{fig:fit}
+\end{figure}
+
+\paragraph{Hypothesis (not tested).} The stitches start from random weights and learn only
+from the anchor's loss, through the return. They may never hand an obligate a stream like
+its own, so its blocks act as fixed features the channel can fit its training images with,
+but which carry nothing that holds on new images. At embed the ViT's stitch could hand each
+obligate roughly its own patch embedding (both are linear in the pixels, though the two
+experts' position embeddings and class tokens differ), yet embed $\to$ block~12 is only
+0.16 points above its bypass.
+
+\subsection{What the channel does to the anchor's answers}
+
+The channel is not idle (Table~\ref{tab:answers}, in the appendix). At block~4 $\to$ block~8
+the ViT graft corrects 9.2\% of test answers and corrupts 7.5\%; the ResNet graft corrects
+5.8\% and corrupts 5.6\%. The bypass changes about as many. Most of $\Delta$ differs between
+images (\code{inj_spread} 0.68 to 0.86), so it is not one shift added to every image.
+
+\subsection{A plain average is at least as good as attention}
+
+At block~4 $\to$ block~8, the mean return is ahead of attention on every trial seed in both
+families (Table~\ref{tab:mean}): by 0.11 points on average for the ResNet, two of the three by
+0.05 or less, and by 0.28 for the ViT.
+
+\begin{table}[ht]
+\caption{Attention against the mean return at block~4 $\to$ block~8, test-accuracy points;
+mean $\pm$ standard deviation over trial seeds, and each trial seed's attention $-$ mean.}
+\label{tab:mean}
+\centering\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+ & graft $-$ alone & graft (mean) $-$ alone & attention $-$ mean & by trial seed \\
+\midrule
+\rows{tables/mean.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Longer training and other learning rates}
+
+No change here can be told apart from the spread over three trial seeds. At block~4 $\to$
+block~8, 30 epochs at $10^{-3}$ give about the same accuracy as 10
+(Table~\ref{tab:training}): in 16 of the 18 30-epoch grafts the best joint\_val epoch is epoch
+12 or earlier, so the reading stays near the first ten epochs. At $3\times10^{-4}$ and
+$3\times10^{-3}$, graft $-$ bypass stays within its spread over trial seeds. For the ViT it is
+above 0 in 9 of the 12 paired runs of this table (one is 0.00), but the four settings share
+each trial seed's group and starting weights, so these are not independent repeats; trial
+seeds 1 and 2 are above 0 in every setting, trial seed 0 in one of four.
+
+\begin{table}[ht]
+\caption{Training length and learning rate at block~4 $\to$ block~8, test-accuracy points.
+Mean $\pm$ standard deviation over trial seeds; then each trial seed's graft $-$ bypass and the
+graft's best joint\_val epoch. The first line of each family is the positions sweep's run.}
+\label{tab:training}
+\centering\footnotesize
+\begin{tabular}{@{}lrlllll>{\raggedright\arraybackslash}p{1.55cm}@{}}
+\toprule
+ & epochs & rate & graft $-$ alone & bypass $-$ alone & graft $-$ bypass & by trial seed & best epoch \\
+\midrule
+\rows{tables/training.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What this does and does not show}\label{sec:limits}
+
+\begin{itemize}
+\item \textbf{Three trial seeds}, and the positions share them. Differences of a few tenths of a
+point at a single position are within the spread; the ResNet's deficit is the one result that
+holds across positions and in every trial seed.
+\item \textbf{One setting of the experts}: groups of three, class skew with $\alpha = 1$, one
+anchor per trial seed. Other skews, group sizes or anchors may differ.
+\item \textbf{Random-start stitches}, trained only through the anchor's loss. A stitch fitted
+to hand each obligate its own stream was not tried.
+\item \textbf{The reading rule.} At the default position, reading the ViT at its last epoch
+instead favours the graft (net gain 1.77 against 1.00, Table~\ref{tab:fit}); averaged over all
+positions the last epoch agrees with the rule (1.20 against 1.23). So the ViT comparison at
+the default position depends on how a run is read; the conclusion over all positions does not.
+\item \textbf{Ten epochs.} The best joint\_val epoch is the last one in 17 of the 63 ViT grafts
+and 22 of the 63 ViT bypasses (Appendix~\ref{app:every}, Table~\ref{tab:best}); longer
+training was checked at one position only.
+\item \textbf{Not run}: obligates with untrained weights (does their training matter?) and
+copies of the anchor as obligates (does a different expert matter?).
+\end{itemize}
+
+\section{Next steps}\label{sec:next}
+
+Proposals only; nothing has been run. In order of priority:
+\begin{enumerate}
+\item \textbf{Check what the stitches hand the obligates.} Run each obligate from its stitched
+stream through its remaining blocks and its own head, and score its answers, as model stitching
+does (Bansal et al.\ 2021). No image reaches the obligate, but its output is read for the
+measurement, which the design otherwise never does. If the obligates score near their own
+accuracy, the stitches work and the limit is in the return or in fitting the training images,
+so step~2 comes next. If they score far below, the stitches are the limit, and the next arm is
+a stitch fitted to hand each obligate its own stream, which needs the obligates' own streams on
+training images and so reopens the decision that obligates never see an image.
+\item \textbf{Regularise the channel}, given the gap between its training images and held-out
+images: weight decay, dropout on the obligates' streams, or a narrower return.
+\item \textbf{Revisit the position} only if a changed channel beats its bypass. What would move
+the default is a position where graft $-$ bypass is above 0 on every trial seed by more than its
+spread, which this pilot did not find. One hint, found after looking at the data: the ViT graft
+is below its bypass on all three trial seeds at four of the six positions that write at
+block~12 ($-0.28$ on average, Table~\ref{tab:grouped}); the default does not write there.
+\end{enumerate}
+
+\paragraph{Sources.} Bansal, Nakkiran and Barak 2021, \emph{Revisiting Model Stitching to
+Compare Neural Representations}: the stitches. Bansal et al.\ 2024, \emph{LLM Augmented LLMs:
+Expanding Capabilities through Composition} (CALM): the return. Zhang et al.\ 2023,
+\emph{Adding Conditional Control to Text-to-Image Diffusion Models} (ControlNet): layers that
+start at zero, so a frozen model is unchanged at the start of training.
+
+\appendix
+\section{Further tables}\label{app:every}
+
+\begin{table}[!htbp]
+\caption{Graft $-$ bypass in test-accuracy points, averaged over the positions that share a
+span (the number of obligate blocks run, $d - a$), a read point or a write point.}
+\label{tab:grouped}
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+span & 2 & 4 & 6 & 8 & 10 & 12 \\
+read point & embed & block~2 & block~4 & block~6 & block~8 & block~10 \\
+write point & block~2 & block~4 & block~6 & block~8 & block~10 & block~12 \\
+\midrule
+\rows{tables/grouped.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{The channel at each run's last epoch, mean over runs. Corrected and corrupted: \% of
+test images.}
+\label{tab:answers}
+\centering\footnotesize
+\begin{tabular}{@{}lllrrrr@{}}
+\toprule
+ & positions & arm & runs & corrected & corrupted & \code{inj_spread} \\
+\midrule
+\rows{tables/answers.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{The best joint\_val epoch of every 10-epoch run in the positions sweep: number of runs
+by epoch.}
+\label{tab:best}
+\centering\small
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ & arm & epochs 1--3 & 4--6 & 7--8 & 9 & 10 & runs \\
+\midrule
+\rows{tables/best_epoch.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{Every position, test-accuracy points: means over three trial seeds, and for
+graft $-$ bypass the standard deviation over them.}
+\label{tab:every}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llllllll@{}}
+\toprule
+ & & \multicolumn{3}{c}{ResNet} & \multicolumn{3}{c}{ViT} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+ & & \multicolumn{2}{c}{$-$ alone} & & \multicolumn{2}{c}{$-$ alone} & \\
+\cmidrule(lr){3-4}\cmidrule(lr){6-7}
+read & write & graft & bypass & graft $-$ bypass & graft & bypass & graft $-$ bypass \\
+\midrule
+\rows{tables/every_position.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

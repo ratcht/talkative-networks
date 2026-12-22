@@ -1,0 +1,532 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{Training the experts together from scratch:\\ does hearing each other help?\\[0.4ex]
+\large The v4 end-to-end experiment, ResNet and ViT on CIFAR-100}
+\author{Prepared by Claude (agent report)}
+\date{30 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three networks (\emph{experts}) of one family start from random weights and train together on
+CIFAR-100. After block 4 and block 8, each adds to its internal stream a learned map of what it
+hears: the average of the three experts' streams (\texttt{mean}), or only its own stream
+(\texttt{self}, the twin, with the same weights and no communication). Each expert is trained on
+its own answer, and the group answers by averaging the three. 140 runs, five trial seeds per arm.
+The answer, read by a rule fixed before the runs, in test accuracy points:
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item \textbf{Hearing alone did not help.} Against \texttt{self} on test, \texttt{mean} lost
+  3.0 and 2.3 points on the ResNet (full and small size), on every trial seed, and 0.5 and 0.6 on
+  the ViT.
+\item \textbf{With hearing, the experts became more alike and came to depend on each other.}
+  Each expert became more accurate on its own, by 1.1
+  points (ResNet) and 2.8 (ViT) at full size. But the experts came to agree far more often, so averaging them
+  added much less: $+0.7$ instead of $+4.8$ points (ResNet). With hearing switched off, or one
+  expert removed, the full ResNet group fell to 3\% and 26\%.
+\item \textbf{Message dropout helped.} It drops each other expert's stream with probability 0.3
+  per training image, and it raised \texttt{mean} by 1.0 to 1.8 points in every setting. On the
+  ViT, \texttt{mean} with message dropout then beat \texttt{self} by $+0.6$ at full size (4 of 5
+  trial seeds) and $+1.1$ at small size (5 of 5). It also beat an ordinary deep ensemble, by
+  $+1.1$ and $+1.3$, though on the ViT that bar is no higher than \texttt{self}. \texttt{mean} with expert dropout beat its twin on the full-size ViT
+  ($+0.7$, 5 of 5). These three designs pass the rule and are worth confirming on 15 trial
+  seeds; their gains are at the edge of what five seeds resolve.
+\item \textbf{On the ResNet nothing reached \texttt{self}.} Neither smaller experts nor half the
+  loss on the group's answer changed that. The ordinary deep ensemble was the most accurate
+  ResNet group.
+\end{enumerate}
+Main caveat: the ViT gains of 0.6--1.1 points are about the smallest five trial seeds can tell
+apart, and every ViT group fits 95--100\% of its training images.
+\end{abstract}
+
+\section{The question}\label{sec:question}
+
+Earlier v4 studies joined experts that had been trained apart and frozen, through a trained
+channel. Hearing the others never beat the same channel with each expert hearing only itself.
+One reading was that experts trained apart don't share a basis for their streams, so what one
+sends is hard for another to use. Here the experts train together from the first step, so their
+streams grow up with the channel.
+
+Training ensemble members together has a known risk. In the literature, members trained together
+on their averaged answer lost to members trained apart whenever each member could fit its
+training images alone, as ours can (Jeffares et al.\ 2023; Webb et al.\ 2020). The experiment
+therefore tries two ways to keep the experts from fitting the training images together:
+\begin{itemize}
+\item smaller experts;
+\item dropout of what is heard, or of whole experts.
+\end{itemize}
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Terms.}
+\begin{itemize}
+\item An \emph{expert} is one network; a \emph{group} is three experts whose answer is the average
+  of their probabilities.
+\item A \emph{trial seed} fixes one group's starting weights and every random draw of its run.
+\item An arm's \emph{twin} is the arm it is compared with, differing in one thing
+  (Table~\ref{tab:arms}); for \texttt{mean}, it is \texttt{self}.
+\item \emph{joint\_val} is the 5,000 held-out images that pick each run's epochs; \emph{test} is
+  the 10,000 test images, only read.
+\item The \emph{deep ensemble} is three experts trained apart, each with its own batches and crops,
+  with no exchange: the usual way to build an ensemble. The \emph{wide expert} is one network with
+  three experts' weights.
+\end{itemize}
+
+\paragraph{Data.} CIFAR-100. All arms train on the same 45,000 training images (the expert and
+joint splits of our earlier v4 studies, together). 5,000 more (\emph{joint\_val}) pick the epochs each run is
+read at. The 10,000 test images are only read.
+
+\paragraph{Experts.} Each family keeps one residual stream, a tensor of the same shape after every
+block, and trains with its usual recipe, including random crop and flip:
+\begin{itemize}
+\item \textbf{ResNet:} an isotropic pre-activation ResNet (every block the same width on a
+  $16\times16$ grid, no downsampling), 12 blocks; SGD at 0.1, cosine schedule, 100 epochs.
+\item \textbf{ViT:} a standard ViT, 12 blocks; AdamW at $10^{-3}$, warm-up then cosine, 200
+  epochs, label smoothing 0.1, gradients clipped at 1.
+\end{itemize}
+Sizes, named blocks $\times$ width (Table~\ref{tab:sizes}). A \emph{small} expert has a third
+of a full expert's weights. The \emph{wide} size is used only by one reference arm, a single
+expert with three full experts' weights.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{three small experts weigh as much as one full one, and one wide expert as much as
+three full ones.} Expert sizes and weights.}
+\label{tab:sizes}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+family & full & small & wide \\
+\midrule
+ResNet & $12\times64$ (896k) & $12\times37$ (302k) & $12\times112$ (2.73M) \\
+ViT & $12\times96$ (1.36M) & $12\times56$ (473k) & $12\times160$ (3.75M) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Groups and trial seeds.} A group is three experts of one size that differ only by their
+random seed. A \emph{trial seed} fixes the group's starting weights and every random draw of a
+run. Every arm of a trial seed starts from the same experts, so arms are compared trial seed by
+trial seed. Trial seeds 0--4, five per arm. The experts of a group see the same batches and the
+same crops, since they exchange streams of the same image. The deep ensemble is the one
+exception.
+
+\paragraph{The channel.} Expert $i$'s stream after block $p$ is $x_{i,p}$, for $p \in \{4, 8\}$.
+Each expert adds to it a learned linear map of what it hears, $h_{i,p}$, and runs on:
+\[
+x_{i,p} \leftarrow x_{i,p} + W_{i,p}\, h_{i,p},
+\qquad
+h_{i,p} = \begin{cases}
+\tfrac{1}{3}\sum_{j=1}^{3} x_{j,p} & \texttt{mean} \\[0.5ex]
+x_{i,p} & \texttt{self}.
+\end{cases}
+\]
+$W_{i,p}$ is the same linear map at every position: a $1\times1$ convolution on the ResNet's
+$16\times16$ grid, or one map per ViT token with the class token getting its own. It starts at
+zero, so every group starts as three independent experts. A \texttt{mean} group and its
+\texttt{self} twin have exactly the same weights. The maps add 0.9\% (ResNet) and 2.7\% (ViT) to
+the group's weights.
+
+\paragraph{The loss.} Each expert is scored on its own answer $z_i$ after hearing (the
+\emph{individual loss}), with the recipe's label smoothing:
+\[
+L = \sum_{i=1}^{3} \operatorname{CE}(z_i, y).
+\]
+The sum, not the mean, keeps each expert at its recipe's own learning rate. Under this loss a
+\texttt{self} group is three experts that never interact: an independent ensemble with the same
+add-on weights as \texttt{mean}. One cell uses the \emph{half loss} instead, with $\bar p$ the
+average of the three experts' probabilities:
+\[
+L_{\text{half}} = \tfrac12 \sum_{i=1}^{3} \operatorname{CE}(z_i, y) + \tfrac12 \cdot 3 \cdot
+\big(-\log \bar p_y\big).
+\]
+The factor 3 keeps each expert's share of the second term at its recipe's scale. The cell exists
+because training together has won in the literature only for small members, and only with such
+a group term.
+
+\paragraph{Dropout.} Drawn afresh for every training image; nothing is dropped at evaluation.
+\begin{itemize}
+\item \textbf{Message dropout.} Each receiver loses each other expert's stream with probability
+  0.3; its own is always kept, and it hears the average of what is kept. Every expert still runs,
+  answers and trains on every image.
+\item \textbf{Expert dropout.} Each expert is present with probability 2/3, independently,
+  redrawn until at least one is. An absent expert doesn't run on the image: it sends nothing,
+  answers nothing and isn't trained on it. The present experts hear each other, and the group's
+  answer averages them.
+\end{itemize}
+
+\paragraph{Arms} (Table~\ref{tab:arms}). Each arm has a twin from which it differs in one thing.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{every arm differs from its twin in one thing, which the last column names.} Arms run
+at both sizes in both families unless noted.}
+\label{tab:arms}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{7.6cm}@{}}
+\toprule
+arm & twin & what the comparison tests \\
+\midrule
+\texttt{mean} & \texttt{self} & whether hearing the others helps \\
+\texttt{mean}, message dropout & \texttt{self} & whether hearing helps once it is made unreliable \\
+\texttt{self}, expert dropout & \texttt{self} & what expert dropout does without hearing (each expert also sees fewer images) \\
+\texttt{mean}, expert dropout & \texttt{self}, expert dropout & whether hearing helps under expert dropout \\
+\texttt{self}, \texttt{mean} with half loss (small ResNets) & \texttt{self} & whether a group term in the loss pays for small experts \\
+deep ensemble & \texttt{self} & the cost of sharing batches and crops: three experts trained apart, each with its own batches and crops, no exchange \\
+one wide expert & \texttt{self} & whether a group beats one network of its total size \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The ViT ran the expert-dropout arms only if expert dropout helped the ResNet on joint\_val, a
+condition fixed before the runs to save GPU time. It did: with hearing, by $+0.79$ points at full
+size. All 140 runs finished; none failed.
+
+\section{What was measured}\label{sec:metrics}
+
+Only the loss above is optimised. Everything below is measured after every epoch, without
+gradient.
+
+\paragraph{The run's number.} A run is reduced to the median test accuracy over the 5 epochs
+around its best joint\_val epoch: joint\_val picks the epochs, test is only read. The same epochs
+give every other number of the run. Arms are compared by \emph{arm $-$ twin}, per trial seed,
+written as mean $\pm$ standard deviation over trial seeds with, in brackets, how many trial seeds
+are above zero: for example $+0.58 \pm 0.48$ (4/5).
+
+\paragraph{What the group is made of.}
+\begin{itemize}
+\item \textbf{One expert}: the accuracy of each expert's own answer, averaged over the three
+  experts.
+\item \textbf{Averaging adds}: the group's accuracy minus one expert's. It is large when the experts
+  are right on different images.
+\item \textbf{Agreement}: the share of pairs of experts that give the same answer, averaged over
+  images. For example, if on an image two experts say ``cat'' and one says ``dog'', one of the
+  three pairs agrees.
+\item \textbf{Training accuracy}: the group's and each expert's accuracy on a fixed draw of 5,000
+  training images, without augmentation or dropout. Near 100\% means the training images are
+  fitted.
+\end{itemize}
+
+\paragraph{How much the group relies on hearing.} Each is measured on the trained group, on
+joint\_val. Chance is 1\% (100 classes).
+\begin{itemize}
+\item \textbf{Hearing off}: every expert hears only itself, with the same weights; that is, the
+  \texttt{self} computation on \texttt{mean}'s weights. Near the group's own accuracy: hearing is a
+  small add-on. Near chance: the experts can't work without each other.
+\item \textbf{Shuffled senders}: every expert hears the other experts' streams for a different
+  image of the batch, its own stream unchanged. Near the group's accuracy: what is heard doesn't
+  depend on the image. Far below it: what is heard about this image matters.
+\item \textbf{One removed}: the group without one expert, which doesn't run, so the other two hear
+  only each other; averaged over which expert is removed. For \texttt{self}, a group of
+  independent experts, it costs 1.5 to 2.0 points.
+\end{itemize}
+
+\paragraph{The rule, fixed before the runs.} A design is \emph{worth confirming on 15 trial seeds} if
+both hold:
+\begin{itemize}
+\item it beats its twin on average on both test and joint\_val, with at least 4 of 5 trial seeds
+  above zero on both;
+\item its test accuracy is not below the deep ensemble's on average.
+\end{itemize}
+
+\section{Results}\label{sec:results}
+
+\subsection{Every arm's accuracy}
+
+Table~\ref{tab:accuracy} gives every arm's test accuracy and the accuracy of its experts' own
+answers. The sections below compare arms trial seed by trial seed.
+
+\begin{table}[ht]\centering\small
+\caption{\tldr{on the ResNet the ordinary deep ensemble is the most accurate group; on the ViT,
+\texttt{mean} with dropout is.} Test accuracy, \%, mean $\pm$ standard deviation over trial
+seeds; \emph{one expert}: each expert's own answer (Section~\ref{sec:metrics}). The last column
+counts trial seeds.}
+\label{tab:accuracy}
+\footnotesize
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+family and size & arm & group accuracy & one expert & $n$ \\
+\midrule
+\rows{tables/accuracy.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hearing without dropout lost on the ResNet and tied on the ViT}
+
+Table~\ref{tab:hearing} and Figure~\ref{fig:hearing} compare each hearing arm with its twin.
+Plain \texttt{mean} lost to \texttt{self}
+on every ResNet trial seed, by 3.0 (full) and 2.3 (small) points on test. On the ViT it lost 0.5
+and 0.6 on test, with a standard deviation of 0.6--0.8, and joint\_val split the trial seeds.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{plain hearing lost to \texttt{self}; hearing with dropout beat it on the ViT, not
+on the ResNet.} Arm $-$ twin, accuracy points, mean $\pm$ standard deviation over 5 trial
+seeds (trial seeds above zero), on test and on joint\_val.}
+\label{tab:hearing}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+group & comparison & test & joint\_val \\
+\midrule
+\rows{tables/hearing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/hearing.pdf}
+\caption{Arm $-$ twin on test, accuracy points: one dot per trial seed, the bar their mean.
+\emph{Plain}: \texttt{mean} $-$ \texttt{self}. \emph{Message dropout}: \texttt{mean} with
+message dropout $-$ \texttt{self}. \emph{Expert dropout}: \texttt{mean} $-$ \texttt{self}, both
+with expert dropout. The numbers are Table~\ref{tab:hearing}'s.}
+\label{fig:hearing}
+\end{figure}
+
+\subsection{What hearing did to the experts}
+
+\textbf{Each expert got better, and the group got less from averaging them.} With hearing, one
+expert's accuracy rose (Table~\ref{tab:averaging}): by 1.1 to 1.9 points on the ResNet and 2.6 to
+2.8 on the ViT. But agreement rose by 12 to 19 points of expert pairs, and averaging the experts
+added much less: $+0.7$ and $+0.8$ instead of $+4.8$ and $+4.9$ on the ResNet, and $+2.7$ and
+$+3.4$ instead of $+6.0$ and $+6.6$ on the ViT. On the ResNet, averaging lost more than the experts
+gained alone, consistent with its groups losing. On the ViT the two roughly cancelled.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{hearing made each expert more accurate but the experts more alike, so averaging
+them added far less.} Test, \%, mean over 5 trial seeds. \emph{Averaging adds}: group minus one
+expert. \emph{Agreement}: share of expert pairs giving the same answer.}
+\label{tab:averaging}
+\footnotesize
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+group & arm & one expert & group & averaging adds & agreement \\
+\midrule
+\rows{tables/averaging.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Without dropout, the experts could not work apart} (Table~\ref{tab:diagnostics}). With
+hearing switched off, a \texttt{mean} group fell from about 71\% to 2.5\% (ResNet, full size),
+close to chance, and to about 6\% on the ViT. With one expert removed it fell to 21--36\%.
+With the senders shuffled it fell to 6--8\%, so what the experts hear about the image itself
+matters. Message or expert dropout kept each expert working alone: hearing off then costs 1.2
+to 4.4 points, and removing one expert 2.3 to 4.3. Shuffled senders still cost 38 to 52 points,
+so even then the experts use what they hear about the image.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{without dropout a \texttt{mean} group collapses when hearing is switched off or an
+expert is removed; with dropout it doesn't.} joint\_val, \%, mean over 5 trial seeds, at the
+epochs each run is read. Columns as defined in Section~\ref{sec:metrics}; for \texttt{self},
+which hears only itself, hearing off and shuffled senders don't apply.}
+\label{tab:diagnostics}
+\footnotesize
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+group & arm & group & \shortstack[r]{hearing\\off} & \shortstack[r]{shuffled\\senders} & \shortstack[r]{one\\removed} & \shortstack[r]{one\\expert} & agreement \\
+\midrule
+\rows{tables/diagnostics.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The \texttt{mean} groups fitted more of their training images} (Table~\ref{tab:fit}).
+The clearest case is the small ResNets: each \texttt{mean} expert fits 91.9\% of the training
+images, against 81.9\% for \texttt{self} and 83.7\% for the deep ensemble, and is 2.3 points
+lower on test.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{hearing made the experts fit more of their training images and, on the ResNet,
+less of the test set.} \%, mean over trial seeds: each expert's own accuracy and the group's on
+5,000 training images (no augmentation), and the group on test.}
+\label{tab:fit}
+\footnotesize
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+group & arm & one expert, training & group, training & group, test \\
+\midrule
+\rows{tables/fit.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Hypothesis (not tested).} Hearing a shared average lets the three experts specialise
+their features for one coupled computation instead of three separate answers. Each answer then
+uses all three experts' weights, so the group behaves more like one large network fitted to the
+training images, and its answers lose the independence that averaging needs. Dropout forces each
+expert to answer without some of the others, which keeps them more independent.
+
+\subsection{Dropout}
+
+Table~\ref{tab:dropout} compares each arm with the same arm without dropout.
+\begin{itemize}
+\item \textbf{Message dropout raised \texttt{mean} in every setting} (against plain \texttt{mean}),
+  by 1.0 to 1.8 points on test, on 5 of 5 trial seeds each time.
+\item \textbf{Expert dropout without hearing cost the ResNet}: 1.0 (full) and 2.0 (small) points
+  against \texttt{self}. Each expert sees about 69\% of the images per epoch. On the ViT it was
+  level at full size ($-0.1$) and slightly positive at small size ($+0.4$, 5 of 5).
+\item \textbf{With hearing, expert dropout helped \texttt{mean}} on the full ResNet ($+1.3$) and
+  on the ViT ($+1.1$, $+1.4$), and not on the small ResNet ($-0.4$).
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{dropout raised every \texttt{mean} group; without hearing, expert dropout cost the
+ResNet.} Each arm with dropout minus the same arm without, accuracy points, mean $\pm$ standard
+deviation over 5 trial seeds (trial seeds above zero), on test and joint\_val.}
+\label{tab:dropout}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+group & comparison & test & joint\_val \\
+\midrule
+\rows{tables/dropout.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Smaller experts and the half loss}
+
+\textbf{Smaller experts didn't rescue hearing on the ResNet}: \texttt{mean} $-$ \texttt{self} was
+$-2.3$ small against $-3.0$ full, and no small design reached \texttt{self}. A group of three
+small experts did beat one full expert trained alone, which has the same weights
+(Table~\ref{tab:size}): by 0.8 points (ResNet) and 5.3 (ViT).
+
+\begin{table}[H]\centering\small
+\caption{\tldr{three small experts beat one full expert of the same weight; one wide expert lost to
+every group of three full ones.} Test, \%, mean $\pm$ standard deviation over trial seeds.}
+\label{tab:size}
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & \shortstack[r]{one full expert,\\trained alone} & \shortstack[r]{three small,\\deep ensemble} & \shortstack[r]{three small,\\\texttt{self}} & \shortstack[r]{three full,\\deep ensemble} & \shortstack[r]{one wide\\expert} \\
+\midrule
+\rows{tables/size.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The half loss didn't help either} (small ResNets; Table~\ref{tab:half}). It cost
+\texttt{self} 0.7 points. With it, \texttt{mean} still lost 1.4 to its twin.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{half the loss on the group's answer helped neither \texttt{self} nor hearing.}
+Small ResNets, accuracy points, mean $\pm$ standard deviation over 5 trial seeds (trial seeds
+above zero).}
+\label{tab:half}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+comparison & test & joint\_val \\
+\midrule
+\rows{tables/half.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Against the deep ensemble and one wide expert}
+
+\begin{itemize}
+\item \textbf{Sharing batches and crops cost the ResNet a little}: \texttt{self} was 0.6 (full)
+  and 0.4 (small) points below the deep ensemble on test (Table~\ref{tab:deep}). It cost the
+  ViT nothing: \texttt{self} was 0.5 above at full size and level at small size.
+\item \textbf{Plain \texttt{mean} fell 2.6 to 3.7 points below the ResNet deep ensemble}, and was
+  level with the ViT's.
+\item \textbf{One wide expert lost to every group of three full ones}: 71.9\% against the ResNet
+  deep ensemble's 74.1\%, and 55.0\% against the ViT's 58.8\% (Table~\ref{tab:size}).
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{no ResNet arm reached the deep ensemble; on the ViT, \texttt{self} matched or
+beat it.} Arm $-$ deep ensemble, accuracy points, mean $\pm$
+standard deviation over 5 trial seeds (trial seeds above zero), on test and joint\_val.}
+\label{tab:deep}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+group & comparison & test & joint\_val \\
+\midrule
+\rows{tables/deep.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The rule's verdict}\label{sec:verdict}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{three ViT designs pass the rule fixed before the runs; no ResNet design does.}
+\emph{Beats twin}: on average on test and joint\_val, with at least 4 of 5 trial seeds above zero
+on both; each design's twin is \texttt{self} with the same dropout or loss (\texttt{self} for
+\texttt{mean} and for message dropout). \emph{Design $-$ deep ensemble}: paired by trial seed, mean $\pm$ standard deviation
+(trial seeds above zero). \emph{Not below}: that mean is at least 0.}
+\label{tab:verdicts}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llclcc@{}}
+\toprule
+group & design & beats twin & design $-$ deep ensemble, test & not below & worth confirming \\
+\midrule
+\rows{tables/verdicts.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What this does and does not show}\label{sec:caveats}
+
+\begin{itemize}
+\item \textbf{Five trial seeds.} The standard deviations of paired differences reach 0.8 points
+  on test and 1.0 on joint\_val, so the ViT's gains of 0.6--1.1 are at the edge of what five
+  trial seeds resolve. That is why the rule asks for
+  confirmation on 15.
+\item \textbf{The ViT groups memorise.} Every ViT expert fits 90--100\% of its training images
+  (Table~\ref{tab:fit}), and test accuracy stays near 59\%. A recipe with stronger augmentation
+  might change which arms win.
+\item \textbf{The ViT's bar is low.} Its deep ensemble is no better than \texttt{self}, so beating
+  it says less than on the ResNet.
+\item \textbf{One placement and one mixer.} Exchanges were read and written after blocks 4 and 8,
+  with a plain average; other points, attention over the experts and class-skewed groups were not
+  run.
+\item \textbf{Mechanism.} Table~\ref{tab:averaging} measures that the experts became more alike,
+  and Table~\ref{tab:diagnostics} that they came to depend on each other. Why, in Section 4.3,
+  is a hypothesis.
+\end{itemize}
+
+\section{Next steps}\label{sec:next}
+
+\begin{itemize}
+\item \textbf{Confirm the three ViT designs on 15 trial seeds}, with their twins and the deep
+  ensemble: \texttt{mean} with message dropout at both sizes, and \texttt{mean} with expert dropout
+  at full size.
+\item \textbf{Try more message dropout.} Only 0.3 was run, and it was the largest single lever.
+  Whether a higher rate keeps the experts more independent is untested.
+\item \textbf{On the ResNet}, the deep ensemble remains the bar. A design that keeps the experts
+  apart, for example hearing at one point only, would be the next try.
+\end{itemize}
+
+\paragraph{References.} Jeffares, Liu, Crabb\'e and van der Schaar, ``Joint Training of Deep
+Ensembles Fails Due to Learner Collusion'', NeurIPS 2023. Webb, Reynolds, Chen, Reeve, Iliescu,
+Luj\'an and Brown, ``To Ensemble or Not Ensemble: When Does End-To-End Training Fail?'', ECML-PKDD
+2020.
+
+\paragraph{Sources.} Design and code: \code{docs/studies/v4-end-to-end.md},
+\code{testbed/end_to_end.py} and \code{studies/v4_end_to_end/} (branch \code{v4-end-to-end}).
+Tables and figure are generated by \code{data/analyse.py} and \code{data/plot_hearing.py} next to
+this report, from the runs' result files in \code{data/results/}.
+
+\end{document}

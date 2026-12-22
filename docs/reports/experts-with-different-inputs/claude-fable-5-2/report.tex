@@ -1,0 +1,574 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\self}{\texttt{self}}
+\newcommand{\mean}{\texttt{mean}}
+
+\title{Experts that hold different inputs:\\ hearing helps one expert far more than it helps the group\\[0.4ex]
+\large 302 runs on CIFAR-100}
+\author{Prepared by Claude (agent report)}
+\date{20 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three networks (\emph{experts}) form a \emph{group} whose answers to an image are averaged. An
+expert \emph{hears} the others when a small trained channel writes into its internal
+activations a mix of all three experts' activations for the same image: their average (\mean)
+or a learned weighting (attention). The control, \self, has the same channel, but each expert
+hears only itself. On whole images, where every expert sees everything, hearing has given the
+group about a point at most. Here each expert is handed its own damaged or partial \emph{copy}
+of the image, so that another expert may hold what it lacks. Two settings: experts trained
+beforehand on whole images and frozen, with only the channel trained (ViT and ResNet); and
+three ViTs trained together from scratch, with every image's patches dealt among them (the
+\emph{split} image). Arms are compared on the same \emph{trial seeds} (a trial seed fixes a
+group and its copies), by rules written before each block of runs. Test accuracy, in points,
+averaged over trial seeds:
+\begin{enumerate}[leftmargin=*]
+\item \textbf{One expert gains a lot.} A frozen expert with a damaged copy that hears, by
+  attention, an expert whose copy is clean gains 19.1 to 22.8 points over \self{} when its own
+  copy shows nothing of the image, and 8.6 to 18.6 when it is a noisy or cropped image. When
+  what it hears is taken from another image, its accuracy on noisy or cropped copies falls to
+  4--8\%, below \self{} (15--32\%).
+\item \textbf{With frozen experts the group gains little.} With half the copies damaged,
+  attention moves the group by 0.0 to $+2.6$ points over \self.
+\item \textbf{With the same crop for all, the ViT's gain is gone.} When every copy is a crop,
+  each expert with its own window, attention adds 6.2 points to the ViT group and 2.3 to the
+  ResNet group. When all three get the same window, it adds $-0.25$ and $+0.25$.
+\item \textbf{The split image, experts trained together.} Attention adds 1.35 points to the
+  group on all five trial seeds; the rule asked for 2, so by the rule hearing does not count.
+  In a later first look on three trial seeds, message dropout (in training, each other expert
+  is left out of what a receiver hears with probability 0.3) took the group to 56.3\%, 1.17
+  above the same arm without it on all three: by its rule enough for a confirmation run, and
+  not yet a finding.
+\item \textbf{Every such group is below the whole-image group:} the frozen attention groups
+  by 3.2 to 26.5 points, depending on the condition, and the best split group by 3.0.
+\end{enumerate}
+\textbf{What this gives the project:} gains that vanish when what an expert hears comes from
+another image (item 1) and, for the ViT, when all three experts hold the same crop (item 3);
+and attention that, told nothing, puts 0.94 of its weight on the expert that holds a patch
+the receiver lacks (0.53 at the second of the two points where experts hear each
+other). \textbf{Caveats:} five trial seeds (three for message dropout), one data set, frozen
+experts never trained on damaged copies. \textbf{Open decision:} are experts with different
+inputs within the project's scope? If yes, the next step is to confirm the split image with
+attention and message dropout on new trial seeds.
+\end{abstract}
+
+\section{The question}
+
+On whole images every expert sees the entire image, and hearing has given the group little.
+With frozen experts the hearing groups are within 0.2 points of \self{}
+(Table~\ref{tab:group}). With experts trained together, one design (\mean{} with message
+dropout) is ahead of \self{}, by 0.6 points on the five trial seeds used here
+(Table~\ref{tab:split}). On ten new trial seeds it is 1.13 points ahead: that result belongs
+to a second report, ``Experts that hear each other on whole images'', and is not tested
+here. This report asks what happens when the experts no longer
+all see everything. If each expert is handed a damaged or partial copy of the image, does
+hearing help the expert that lacks something, does it help the group, and does the gain come
+from what the others hold?
+
+The 302 runs are 270 with frozen experts (nine conditions, two families, three arms, five
+trial seeds; Section~\ref{sec:frozen}) and 32 with experts trained together
+(Section~\ref{sec:together}): five arms on five trial seeds, two more with message dropout on
+three, and one repeat of a whole-image run, made as a check of the code and not read here.
+
+\section{Terms, and what is measured in both settings}
+\label{sec:terms}
+\begin{description}[leftmargin=1.2em]
+\item[Expert, group.] An expert is one network: a ViT with 12 blocks of width 96 on
+  4$\times$4-pixel patches, or a ResNet with 12 blocks of width 64. A group is three experts of
+  one family. The \emph{group's answer} is the class with the highest average probability over
+  the experts. An expert's \emph{stream} is the activation every block reads and adds to, one
+  vector per position (per patch).
+\item[Copy.] One expert's own version of an image. Every expert gets one copy of every image.
+  A copy is \emph{clean} if it is the whole image, and \emph{damaged} if part of the image is
+  missing from it or covered by noise.
+\item[Condition.] How the copies are made (Table~\ref{tab:conditions},
+  Figure~\ref{fig:examples}).
+\item[Arm.] What an expert hears: \self{} (only itself), \mean{} (the average of the three
+  experts) or attention (a weighted average with learned weights).
+\item[Trial seed.] A number that fixes a group, its copies and every random draw of its run.
+  Arms are compared trial seed by trial seed, on the same experts and the same copies.
+\item[Before training.] The first point of every curve: the channel writes nothing yet, and
+  each expert answers alone from its copy.
+\end{description}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figures/examples.pdf}
+\caption{\tldr{In most conditions the three experts hold different things, and in two controls
+they hold the same.} The three experts' copies of one test image (a seal, trial seed 0), made
+by the experiments' own code. In the first five conditions expert 1 happens to hold the whole
+image and experts 2 and 3 a damaged copy. The last two columns belong to setting 2
+(Section~\ref{sec:together}).}
+\label{fig:examples}
+\end{figure}
+
+Every run's number for a quantity is its median over the five epochs around the epoch with the
+best validation accuracy of the group. Accuracies are in percent and differences in points.
+CIFAR-100 has 100 classes, so chance is 1\%.
+\begin{description}[leftmargin=1.2em]
+\item[The group's accuracy.] The share of all test images, whatever their copies, on which the
+  group's answer is right. It is what an ensemble is judged by.
+\item[Each expert's accuracy.] An expert's own answer, after hearing, over all its copies,
+  averaged over the experts.
+\item[Agreement.] The share of pairs of experts that give the same answer to an image, right
+  or wrong. If three experts answer cat, cat and dog, one pair of three agrees: 1/3.
+  Reference: 53.7\% for three ViTs on whole images under \self{} (Table~\ref{tab:split}).
+\item[Senders shuffled.] One more pass in which each expert hears its own stream for its own
+  image and the other experts' streams for another image of the evaluation batch. If an
+  expert only used what the others hold about its image, this pass would bring it back to
+  \self, which hears nothing from the others.
+\end{description}
+
+\section{Setting 1: frozen experts with damaged copies}
+\label{sec:frozen}
+
+\subsection{Setup}
+
+The 50,000 training images of CIFAR-100 are split into 25,000 that train the experts, 20,000
+that train the channel and 5,000 validation images that pick the epochs. The experts are
+trained beforehand on whole images (under the usual augmentation, a shift of up to 4 pixels
+and a horizontal flip), each with its own class proportions (drawn from a Dirichlet
+distribution with concentration 1, so each expert sees more of some classes than of others),
+and then frozen. Only the channel trains, for 10 epochs, on each expert's own cross-entropy
+loss.
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{\tldr{A frozen expert alone on a damaged copy gets 1\% to 19\%, against 41.5\% (ViT)
+and 52.9\% (ResNet) on a whole image.} The nine conditions of setting 1, with test accuracy
+(\%) before training, mean of five trial seeds. \emph{One expert alone}: an expert's own
+answer on copies of the kind the row describes (in the rows with probability 1/2, on the
+damaged copies only). \emph{The group}: the group's answer over all test images. A crop is a
+$16\times16$ window, a quarter of the image, placed on a grid of 4 pixels so that it is made
+of whole ViT patches.}
+\label{tab:conditions}
+\begin{tabular}{@{}L{0.17\linewidth}L{0.43\linewidth}rrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{ViT} & \multicolumn{2}{c}{ResNet} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+condition & each expert's copy & \shortstack[r]{one expert\\alone} & \shortstack[r]{the\\group} &
+  \shortstack[r]{one expert\\alone} & \shortstack[r]{the\\group} \\
+\midrule
+\rows{tables/conditions.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+In words: each expert listens to the others after its second block, through fixed maps that
+bring their streams into its own coordinates, and two blocks later a trained gate decides,
+position by position, how much of its own stream to replace by what it heard. In symbols, with
+$x_{j,p}$ expert $j$'s stream at position $p$: receiver $i$ hears sender $j$ through a
+\emph{translation} $t_{j\to i,p}$, which is sender $j$'s stream after block 2 passed through an
+affine map (for the ResNet a rotation) fitted once on whole images and then fixed. What the receiver hears, $h_{i,p}$, is
+its own translated stream under \self, the average $\frac13\sum_j t_{j\to i,p}$ under \mean,
+and $\sum_j a_{ij,p}\,t_{j\to i,p}$ under attention, where the weights $a_{ij,p}$ are a softmax
+over the three experts computed from trained maps of the receiver's stream after block 4
+and of each translated stream. After block 4 the receiver's stream $x_{i,p}$ becomes
+\[
+x_{i,p} \;\leftarrow\; (1-g_{i,p})\,x_{i,p} + g_{i,p}\,A_i\,h_{i,p},
+\]
+with $A_i$ a trained affine map and $g_{i,p}$ a gate: a trained linear map of $x_{i,p}$ and
+$h_{i,p}$ gives one number per position, and a fixed sigmoid-shaped function turns it into
+the gate. The gate is exactly 0 before training, never above 1, and can dip to $-0.05$, so every run
+starts as the
+frozen experts answering alone. No arm is told which copies are damaged.
+
+\subsection{What is measured, and the rules fixed before the runs}
+\label{sec:measures1}
+\begin{description}[leftmargin=1.2em]
+\item[An expert's accuracy with a clean sender.] Take every pair of an image and an expert in
+  which the expert's own copy is damaged and at least one other expert's copy of that image is
+  clean. The measure is the share of those pairs in which the expert's own answer, after
+  hearing, is right. It isolates the case hearing is meant for: an expert that lacks what
+  another holds. It is one expert's answer, not the group's. In Figure~\ref{fig:examples},
+  experts 2 and 3 count for that image and expert 1 does not. Reference points: 1\% is chance;
+  the column ``before training'' of Table~\ref{tab:expert} is a frozen expert alone on the
+  same pairs; Table~\ref{tab:conditions} gives an expert on a whole image.
+\item[An expert's accuracy on its damaged copies.] The same over all of an expert's damaged
+  copies, whether or not another expert holds a clean one.
+\item[Clean copies only.] The frozen experts' answers averaged over the experts whose copy is
+  clean, all three when none is, with no channel. It uses the knowledge of which copies are
+  damaged, which no arm has: a reference, not a method.
+\item[Rule: separated.] A hearing arm is \emph{separated} from \self{} if, on an expert's
+  accuracy with a clean sender, it is ahead on all five trial seeds and by at least 5 points
+  on average. No bar was fixed for the group, which is reported with the trial seeds ahead.
+\item[Rule: the same crop (ViT).] Per trial seed, the \emph{share} is the hearing gain of the
+  group with the same crop for all, divided by its gain with each expert's own crop: a gain of
+  6 points with own crops and 0.3 with the same crop is a share of 0.05. Under a third on all
+  five trial seeds, for both hearing arms: the gain came from the experts holding different
+  parts. Over two thirds: from each expert being weak alone. Otherwise: both.
+\end{description}
+
+\subsection{One expert, where another holds a clean copy}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{\tldr{By attention, an expert with a damaged copy gains 9 to 23 points over \self{}
+when another expert holds a clean copy; by \mean, 3 to 14.} An expert's accuracy with a clean
+sender (\%, Section~\ref{sec:measures1}), test, mean of five trial seeds. Differences in
+points, with the lowest and highest trial seed in brackets. Of the 20 differences, 19 pass the
+rule (ahead on all five trial seeds and by at least 5 points on average); \mean{} for the
+ResNet with resized crops does not.}
+\label{tab:expert}
+\begin{tabular}{@{}lrrrrll@{}}
+\toprule
+ & before & & & & \mean{} $-$ \self & attention $-$ \self \\
+ & training & \self & \mean & attention & [lowest, highest] & [lowest, highest] \\
+\midrule
+\rows{tables/expert.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Hearing does what it is meant to do for the expert that lacks the image
+(Table~\ref{tab:expert}). With a blank or noise copy, \self{} stays at chance, and an expert
+that hears by attention reaches 20\% to 24\%; an expert on a whole image gets 41.5\% (ViT) and
+52.9\% (ResNet, Table~\ref{tab:conditions}). Where the copy still shows part of the image, the
+trained channel helps under \self{} too (for the ViT with a crop, 22.9\% against 9.9\% before
+training), and attention adds 8.6 to 18.6 points more. Attention is ahead of \mean{} on
+average in all ten rows.
+
+With the other experts' streams taken from another image (Table~\ref{tab:shuffled}), the
+expert's accuracy on its damaged copies falls to 4--8\% under attention, below what \self{}
+reaches with no help from the others (15--32\%). The expert relies on what the others send
+for its own image; a stream for another image misleads it.
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{With the other experts' streams taken from another image, an expert falls to
+4--8\% under attention and 4--12\% under \mean, below \self{} (15--32\%).} An expert's accuracy
+on its damaged copies (\%, Section~\ref{sec:measures1}), test, mean of five trial seeds, as
+trained and with senders shuffled (Section~\ref{sec:terms}). With blank or noise copies both
+\self{} and the shuffled pass are at chance (1.0\%), so those conditions are left out.}
+\label{tab:shuffled}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & & \mean, & \mean, & attention, & attention, \\
+ & \self & as trained & shuffled & as trained & shuffled \\
+\midrule
+\rows{tables/shuffled.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\subsection{The group}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figures/gains.pdf}
+\caption{\tldr{In the five unstarred rows, where another expert holds a clean copy, attention
+adds 8.6 to 22.8 points to the expert with the damaged copy and 0.0 to 2.6 to the group.}
+Attention minus \self{} on test, frozen experts: small dots are the five trial seeds, large
+marks their mean. In the two starred rows no clean copy exists, and the circle is each expert
+over all its copies.}
+\label{fig:gains}
+\end{figure}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{3.6pt}
+\caption{\tldr{With half the copies damaged, attention moves the group by 0.0 to $+2.6$ points
+over \self; in every row with damaged copies the attention group is 3.2 to 26.5 points below
+the same experts on whole images.} The group's accuracy (\%), test, frozen experts, mean of
+five trial seeds. \emph{Clean copies only} is the reference of Section~\ref{sec:measures1}.
+Differences in points with the trial seeds above zero in brackets. \emph{$-$ whole}: the row's
+attention group minus the \self{} group of its family's row ``whole images'' (49.7\% and
+63.1\%), trial seed by trial seed.}
+\label{tab:group}
+\begin{tabular}{@{}lrrrrlll@{}}
+\toprule
+ & clean & & & & \mean & attention & attention \\
+ & copies only & \self & \mean & attention & $-$ \self & $-$ \self & $-$ whole \\
+\midrule
+\rows{tables/group.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+What is large for one expert is small for the group (Figure~\ref{fig:gains},
+Table~\ref{tab:group}). With blank or noise copies the group moves by 0.2 to 0.4 points under
+attention and loses 0.4 to 0.9 under \mean. For the ResNet, the clean copies alone, with no
+channel, give 50.2\%, against 49.9\% and 49.5\% for attention; for the ViT they give 38.6\%,
+below \self{} (40.1\% and 40.0\%) and attention (40.3\% and 40.4\%). Among the conditions that
+damage half the copies, the largest gains are for the ViT with crops in place ($+2.6$),
+resized crops ($+2.3$) and noisy images ($+1.9$), each on all five trial seeds. Where no copy
+is damaged (whole images, and each expert's own shift and flip), the hearing groups are
+within 0.2 points of \self{} on average. No row with damaged copies comes near the
+whole-image group: the nearest attention group is 3.2 points below. The frozen experts never saw a damaged
+copy in training, so this distance says little about experts trained on such copies.
+
+\subsection{Every copy a crop, and the same crop for all}
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{Each expert with its own crop, attention adds 6.2 points to the ViT group and
+2.3 to the ResNet group; with the same crop for all three, $-0.25$ and $+0.25$.} Test accuracy
+(\%), frozen experts, mean of five trial seeds; differences with the trial seeds above zero.
+The lower half is each expert's accuracy (every copy is a crop). The share of the rule (the ViT
+group's gain with the same crop over its gain with own crops, per trial seed) ranges from
+$-0.17$ to $0.02$ for the ViT over both hearing arms.}
+\label{tab:samecrop}
+\begin{tabular}{@{}llrrrll@{}}
+\toprule
+ & copies & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/same_crop.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+When every copy is a crop, nobody holds the whole image, and the three windows together cover
+52\% of it on average (Table~\ref{tab:conditions}). This is where hearing gives the group the
+most: $+6.2$ for the ViT under attention (Table~\ref{tab:samecrop}). The gain could have two
+sources: the other experts hold other parts, or an expert on a quarter of an image is weak and
+any extra signal helps. The same crop for all separates them, since nobody then holds anything
+the others lack, while each expert alone is as good as before (24.2\% against 24.4\% for the
+ViT under \self). For the ViT the gain is then gone, for the group and for each expert
+($-0.25$ both). For the ResNet it falls to $+0.25$ for the group and $+0.43$ for each expert.
+The verdict for the ViT, by the rule: the share is under a third on all five trial seeds for
+both hearing arms, which the rule reads as the gain coming from the experts holding
+different parts. For the ResNet no rule was set, and its numbers are reported as they are.
+
+\section{Setting 2: one image split among experts trained together}
+\label{sec:together}
+
+\subsection{Setup}
+
+Three ViTs start from random weights and are trained together for 200 epochs on 45,000 images
+(5,000 validation images pick the epochs), each on its own cross-entropy loss. At two
+\emph{exchange points}, after block 4 and after block 8, each expert adds to its stream a
+linear map of what it hears: $x_{i,p}\leftarrow x_{i,p}+W_i\,h_{i,p}$, where $W_i$ starts at
+zero and $h_{i,p}$ is $x_{i,p}$ under \self, the average of the three streams under \mean, and
+under attention a weighted average with three learned weights per position that sum to 1. No
+translation is fitted or applied here.
+
+The image is cut into its 64 patches. For every image the patches are dealt at random among
+the three experts, 21 or 22 each. An expert's copy shows its patches in place and black
+elsewhere (\emph{split}; Figure~\ref{fig:examples}). Training draws a fresh deal at every
+step; validation and test use one deal per trial seed, the same for every arm. In the control
+\emph{same third}, all three experts get the patches that the split gives the first expert,
+so nobody holds the other two thirds. With \emph{message dropout}, each other expert's stream
+is left out of what a receiver hears with probability 0.3, for each training image; nothing
+is dropped at evaluation.
+
+The split groups are set beside four references on whole images, trained in the same way on
+the same trial seeds and not among the 302 runs: \emph{one expert trained alone} (the mean
+accuracy of a deep ensemble's experts), a \emph{deep ensemble} (three experts trained
+separately, their answers averaged), \emph{\self} (three experts trained together that each
+hear only themselves), and \emph{\mean{} with message dropout}, the design that the second
+report confirms on whole images.
+
+\subsection{What is measured, and the rules}
+\label{sec:measures2}
+\begin{description}[leftmargin=1.2em]
+\item[Attention weights.] At each patch a receiver's attention gives three weights that sum to
+  1: one on its own stream and one on each other expert's. An expert that listened to all
+  alike would give 0.33 to each.
+\item[Hearing switched off.] The trained group, evaluated with each expert hearing only
+  itself: a probe of the trained weights, not what the group does in use. A group whose
+  experts cannot answer without the others falls towards chance. Reference: the split \self{}
+  group.
+\item[One expert removed.] The trained group with one expert absent, averaged over which one.
+  Reference: the split \self{} group with one removed. This and the last measure are taken on
+  validation only.
+\item[Rules for the split image,] fixed before the runs. \emph{Hearing counts} if attention is
+  ahead of \self{} on all five trial seeds and by at least 2 points on average. \emph{Not
+  below one expert}: the split attention group must not be below one expert trained alone on
+  whole images. \emph{Where the gain comes from}: the share of the same-crop rule
+  (Section~\ref{sec:measures1}), with \emph{same third} in place of the same crop.
+\item[Rule for message dropout.] A first look on three trial seeds, with a rule written after
+  the five-seed split runs were read (so it is not independent of them) and before the
+  dropout runs. Two questions. With hearing
+  switched off, is the group above 40\% on validation on all three trial seeds? Is the arm
+  ahead of the same arm without dropout on validation on all three trial seeds and by at
+  least 0.5 points on average on test? If the second holds, the arm earns a confirmation on
+  new trial seeds.
+\end{description}
+
+\subsection{The split groups}
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{The three split groups reach 53.8\% to 55.1\%: above one expert that sees whole
+images, and 4 to 6 points below three that do.} ViT, trained together, test, mean of trial
+seeds 0 to 4. Accuracy and agreement in \% (Section~\ref{sec:terms}). The last two columns are
+the group minus one expert trained alone on whole images (52.6\%) and minus the \self{} group
+on whole images (59.3\%). With senders shuffled, the split groups that hear fall to 3.5\%
+(\mean) and 3.2\% (attention) on validation, from 54.1\% and 54.7\%.}
+\label{tab:split}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & the & each & agree- & $-$ one expert, & $-$ \self{} group, \\
+ & group & expert & ment & whole images & whole images \\
+\midrule
+\rows{tables/split.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{Hearing by attention adds 1.35 points to the split group on all five trial
+seeds, under the 2 points of the rule; with the same third for all it adds 0.99.} Differences
+in the group's test accuracy (points) over trial seeds 0 to 4. The share (the fourth row over
+the first, per trial seed) is 0.43, 1.45, 1.65, 0.39 and $-0.04$.}
+\label{tab:splitrules}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & mean & lowest & highest & trial seeds above zero \\
+\midrule
+\rows{tables/split_rules.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Experts trained on a third of every image each reach 45.7\% under \self, 6.9 points below one
+expert trained alone on whole images. Their group reaches 53.8\%, 1.2 above that one expert
+(Table~\ref{tab:split}). Hearing by attention raises each expert to 51.7\% and the group to
+55.1\%. By the three rules (Table~\ref{tab:splitrules}):
+\begin{itemize}[leftmargin=1.2em]
+\item \emph{Hearing counts:} no. Attention is ahead by 1.35 on all five trial seeds, where the
+  rule asked for 2.
+\item \emph{Not below one expert:} holds (55.1\% against 52.6\%).
+\item \emph{Where the gain comes from:} undecided. With the same third for all, attention
+  still adds 0.99 points. Both gains are about a point, so their ratio swings from $-0.04$ to
+  1.65 over the trial seeds, and it is neither under a third nor over two thirds on all five.
+\end{itemize}
+The largest difference in Table~\ref{tab:splitrules} needs no hearing: the split \self{} group
+is 3.24 points above the same-third \self{} group on all five trial seeds, with experts that
+are equally good (45.7\% and 45.8\%) and agree less (42.7\% against 50.6\%).
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{At a patch the receiver lacks, attention puts 0.94 of its weight on the expert
+that holds it at the first exchange point, and 0.53 at the second; listening to all alike
+would give 0.33.} Attention weights (Section~\ref{sec:measures2}) of the split attention
+groups on the validation images at the last epoch, mean over trial seeds 0 to 4 with the
+lowest and highest trial seed. The three weights at a patch sum to 1.}
+\label{tab:holder}
+\begin{tabular}{@{}lll@{}}
+\toprule
+weight on & after block 4 & after block 8 \\
+\midrule
+\rows{tables/holder.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+No arm is told who holds which patch. In the split attention groups, at a patch the receiver
+lacks, 0.94 of its weight after block 4 goes to the one expert that holds the patch
+(Table~\ref{tab:holder}). After block 8 it is 0.53, with 0.37 on the third expert, which lacks
+the patch too.
+
+\FloatBarrier
+\subsection{The split image with message dropout}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{3.4pt}
+\caption{\tldr{With message dropout the split attention group reaches 56.3\% on test, 1.17
+points above the same arm without it on all three trial seeds ($+0.55$ to $+1.64$), and still
+3.0 below the whole-image \self{} group.} ViT, split image, trial seeds 0 to 2 (\%). The group,
+each expert and the last column are test. \emph{Hearing off} and \emph{one removed}
+(Section~\ref{sec:measures2}) are validation, where the split \self{} group as trained is at
+53.1\%. Differences in points with the trial seeds above zero.}
+\label{tab:dropout}
+\begin{tabular}{@{}lrrrrlll@{}}
+\toprule
+ & \multicolumn{2}{c}{test} & \multicolumn{2}{c}{validation} & \multicolumn{2}{c}{$-$ no dropout} & $-$ \self{} group, \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+ & the & each & hearing & one & & & whole images, \\
+ & group & expert & off & removed & test & validation & test \\
+\midrule
+\rows{tables/dropout.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+The first question of the dropout rule is about validation (Table~\ref{tab:dropout}). Without
+message dropout the split groups that hear fall to 4.7\% and 11.4\% with hearing switched
+off. With it they keep 51.8\% and 51.5\%: above the 40\% of the rule on every trial seed, and
+1.3 and 1.6 points below the 53.1\% of split \self.
+
+On the second question, \mean{} gains 0.32 points on test and is ahead on validation on two
+trial seeds of three, which does not pass. Attention gains 1.17 on test and 0.98 on
+validation, on all three, which does: by its rule, the split image with attention and message
+dropout earns a confirmation on new trial seeds. It is the best group here whose experts all hold
+partial inputs, and it is 3.0 points below three experts that see whole images.
+
+\FloatBarrier
+\section{What this does and does not show}
+
+\paragraph{Limits.}
+\begin{itemize}[leftmargin=1.2em]
+\item Five trial seeds per arm, and three for message dropout: the dropout result is a first
+  look.
+\item The frozen experts were trained on whole images only. A damaged copy is new to them, so
+  part of every gain in setting 1 may be the channel repairing a damage the experts never
+  saw, and the distance to whole images there says little about experts trained on such
+  copies. Only setting 2 trains experts on the partial inputs they are tested on.
+\item The split image was run on the ViT only, and its attention weights were read at the last
+  epoch on validation images.
+\end{itemize}
+
+\paragraph{Where my guesses were off.} I wrote guesses down before each block of runs. Four
+of the misses: a ViT expert with a blank or noise copy would gain about 33
+points from hearing (it gained 19.8 and 22.8); every copy a crop would give the group about a
+point (6.2 and 2.3); a split expert would reach 35--42\% and a split \self{} group 45--52\%
+(45.7\% and 53.8\%); and message dropout would move the split group by less than half a point
+(1.17 under attention).
+
+\paragraph{Hypotheses (not findings).}
+\begin{itemize}[leftmargin=1.2em]
+\item \emph{The group gains little because averaging the answers already lets the experts with
+  clean copies decide.} For: with blank or noise copies, ``clean copies only'' gives 38.6\%
+  (ViT) and 50.2\% (ResNet) where the hearing groups give 39.2\% to 40.4\% and 48.4\% to
+  49.9\%, and the group gains most where no expert holds a clean copy. Not tested directly.
+\item \emph{On the split image, most of what the group gets comes from the experts differing,
+  not from hearing.} For: split \self{} is 3.24 points above same-third \self, more than
+  hearing adds to either.
+\end{itemize}
+
+\paragraph{Choices of the writer, to confirm.} These are mine, are not confirmed, and a result
+could depend on them. The copies: three experts per group; damage with probability 1/2; the
+images' mean colour for a blank copy, the images' mean and spread for a noise copy, a
+standard deviation of 0.10 for the noise added to a noisy image, both clipped to the pixel
+range, and a $16\times16$ window
+on a 4-pixel grid; black for what an expert does not hold; patches dealt at
+random per image in equal shares, and the first expert's third as the same third. Frozen
+experts: class proportions from a Dirichlet distribution with concentration 1, translations
+fitted by least squares (ViT) or as a rotation (ResNet), a gated write that starts closed,
+reading after block 2 and writing after block 4, and 10 epochs for the channel. Experts
+trained together: exchange after blocks 4 and 8, attention with 32 dimensions, and message
+dropout drawn per image and receiver at 0.3. The reading: the median of five epochs, the
+thresholds of the rules, and the \self{} group with nothing done to any copy as ``whole
+images'' in Table~\ref{tab:group}.
+
+\paragraph{A decision this report leaves open.} Are experts that hold different inputs
+(several sensors, several views) within the project's scope? In the runs of this report every
+gain of more than a point comes from experts whose copies are damaged or partial, and every
+attention group of such experts is below the \self{} group that sees whole images.
+\begin{itemize}[leftmargin=1.2em]
+\item \emph{If not}, these experiments show that the channel works as a channel and little
+  more, and the work goes on with whole images.
+\item \emph{If so}, the arm to confirm is the split image with attention and message dropout,
+  against split \self{} and against the same arm without dropout: 30 runs on ten new trial
+  seeds. Ten trial seeds is my suggestion and not part of any rule.
+\end{itemize}
+
+\end{document}

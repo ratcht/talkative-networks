@@ -1,0 +1,465 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+
+\title{Does hearing the other experts help a v4 ensemble?\\[0.4ex]
+\large Translated residual streams, forward only: the first two experiments}
+\author{Prepared by Claude (agent report)}
+\date{29 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three frozen networks (\emph{experts}) each answer a CIFAR-100 image, and the ensemble's
+answer is the average of their predicted probabilities (\emph{bagging}). This study adds a
+trained channel that lets each expert, part way through, hear what the others are computing:
+the others' internal streams are mapped into its own by learned affine maps
+(\emph{translations}), combined, and added to its stream. Every channel is compared with a
+control (\texttt{self}): each expert passes only its own stream through one such map and the
+same kind of write, so it gets a trained add-on but hears no one. The difference between a
+channel and this control is what hearing the others adds. Two experiments ran: E0
+measured, without training anything, how well one expert's stream maps into another's; E1
+trained nine kinds of channel on two families of experts and two kinds of expert group, with
+five repeats each (180 runs). The answer, for the one design tested:
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item \textbf{Hearing the others gave no gain larger than about half a point.} Every channel
+ended within $-0.24$ and $+0.18$ points of test accuracy of its control, with a spread of up to
+0.4 points over the five repeats, so smaller gains cannot be told from zero. Letting each
+expert choose whom to hear did not beat a plain average of everyone in any setting ($-0.35$ to
+$+0.08$ points).
+\item \textbf{The control's add-on alone beats bagging on test}, a gain from training on images
+no expert saw, not from communication: by 2.3 to 4.0 points on the ViT and 0.7 to 2.8 on the
+ResNet, more where the experts are more specialised (on the ResNet,
+only 0.1 when its map is frozen at a fit).
+\item \textbf{Ten epochs of training do not find a translation by themselves.} Maps that start
+from random weights never come to reproduce the receiving expert's stream. Maps fitted beforehand by
+least squares drift away from the fit once they train.
+\item \textbf{The ViT's streams map into each other far better than the ResNet's} at the same
+block, and at the pair of blocks E1 used.
+\end{enumerate}
+Main caveat: E1 read every expert after block~2 and wrote after block~4, with one kind of write
+and 10 epochs of training. There the ResNet's maps from other experts were poor: a receiver
+run on another expert's mapped stream alone scores 21.8\%, against 29.5\% on its own mapped
+stream and 52.7\% as it is. So the ResNet's null result is for a poorly translating pair. Follow-ups that vary the write, the message, the choice of whom to
+hear and the blocks (280 runs) are running and are not in this report.
+\end{abstract}
+
+\section{The question}\label{sec:question}
+
+The project joins frozen \emph{experts}, networks trained separately, through a trained
+\emph{channel}, and asks whether their communicating adds anything that the ensemble's
+average of answers lacks. In earlier studies, with exchanges that read an expert part way
+through and write further down (\emph{forward}), a control in which each expert heard only
+itself did as well as communicating. That control keeps the channel's trained parts, trained
+on images no expert saw, so it measures what a trained add-on gains without communication.
+Here it is concrete: each expert's own stream, passed through one affine map and a write that
+starts at zero, added back further down; nothing from the other experts.
+
+The v4 experts keep a \emph{residual stream} of one shape at every block, so one expert's
+stream can be written into another's. Two earlier v4 results set the design here. Pasting one
+expert's stream into another unchanged gives chance accuracy, so the experts do not share a
+basis. And in model grafting, where one expert alone sees the image and the others take part
+only through maps into their streams, maps trained only through the task loss handed over
+chance as well; only maps fitted by least squares beforehand helped. So this channel's
+first job is \emph{translation}, and the first experiments ask:
+\begin{itemize}
+\item \textbf{E0}: how well does one expert's stream translate into another's, and where?
+\item \textbf{E1}: does hearing the other experts through translations beat hearing only
+oneself, and does the translation need a fitted start, or can training find one?
+\end{itemize}
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Experts.} Two families, each with its usual recipe, on CIFAR-100: a ResNet with
+12 residual blocks of width 64 and no downsampling, so its stream is $64$ channels on a
+$16\times16$ grid at every block; and a ViT with 12 blocks of width 96, whose stream is 96
+channels on 65 tokens, a class token and 64 patches. The training images are split three
+ways: 50\% train the experts (the \emph{expert} split), 40\% train the channel (the
+\emph{joint} split), 10\% pick the epochs (\emph{joint\_val}); the official 10{,}000 test images
+are only read.
+
+\paragraph{Groups.} A \emph{trial seed} fixes everything random in one repeat: the three
+experts of the group, the channel's initialisation and its training order. Every arm (kind of
+channel) runs on the same trial seeds 0--4, so arms compare trial seed by trial seed.
+Each expert's training images are drawn with class skew: per expert, class shares come from a
+Dirichlet distribution with concentration $\alpha$. At $\alpha=1$ experts are mildly
+specialised (the testbed's default); at $\alpha=0.1$ each concentrates on a few classes. All
+arms of one family, kind of group and trial seed use the identical experts (checked by their
+weights' digests). Table~\ref{tab:groups} shows what the groups know; \emph{Some Right Avg
+Wrong} counts the images that at least one expert answers correctly but bagging does not,
+the most a channel could correct.
+
+\begin{table}[h]\centering\small
+\caption{The groups before any channel, test accuracy (\%), mean over trial seeds 0--4.
+\emph{Some Right Avg Wrong}: images that at least one expert answers correctly but bagging
+does not. \emph{Agreement}: share of images on which all three experts give the same answer.}
+\label{tab:groups}
+\begin{tabular}{llrrrr}
+\toprule
+family & group & one expert & bagging & Some Right Avg Wrong & agreement \\
+\midrule
+\rows{tables/groups.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Joint training.} Only the channel trains; the experts stay frozen. The loss is the
+negative log of bagging's probability of the right class, with every expert's answer taken
+after communication. Adam, learning rate $10^{-3}$, batch 128, 10 epochs, no augmentation.
+Before training the channel writes nothing, so every run's first point is bagging exactly.
+
+\paragraph{The one number per run.} Each run logs test and joint\_val accuracy after every
+epoch. It is boiled down to the median test accuracy over the 5 epochs around its best
+joint\_val epoch; test never picks anything. Arms are compared trial seed by trial seed.
+
+\section{The channel}\label{sec:channel}
+
+In one sentence: every expert is read after block $a$; each expert's stream is mapped into
+each receiver's stream; each receiver combines what it hears at each position and adds the
+result to its own stream after a later block $d$, then runs on to its answer. An exchange
+must read strictly before it writes ($d > a$): this is the testbed's rule for exchanges in a
+single forward pass.
+
+\paragraph{Notation.} The group has $M=3$ experts, $i,j \in \{0,1,2\}$. $x^{(i)}_\ell$ is
+expert $i$'s stream after block $\ell$ (\emph{embed} is the stream before block~1), and
+$x^{(i)}_{\ell,p} \in \mathbb{R}^C$ its value at position $p$ (a grid cell or a token). Every
+expert is read at one point $a$ and written at a later point $d$.
+
+\paragraph{Translations.} Receiver $i$ hears sender $j$, itself included, through an affine
+map applied at every position, with the ViT's class token mapped apart:
+\begin{equation}
+h_{j\to i,p} = W_{j\to i}\, x^{(j)}_{a,p} + b_{j\to i} \qquad (\text{class token: } W'_{j\to i}, b'_{j\to i}).
+\end{equation}
+$h_{j\to i}$ has the shape of $i$'s stream at $d$. A translation starts in one of three ways:
+\begin{itemize}
+\item \textbf{random}: PyTorch's default initialisation, then trained;
+\item \textbf{fitted}: fitted on the joint split before training, every position of every image
+a row, from $x^{(j)}_a$ to $x^{(i)}_d$, then trained. The fit is either \emph{least squares},
+the affine map with the smallest squared error, or \emph{rotation},
+$x^{(i)}_d - \bar x^{(i)}_d \approx (x^{(j)}_a - \bar x^{(j)}_a) R$ with $R$ orthogonal, which
+can move and turn the stream but not stretch it;
+\item \textbf{frozen}: fitted the same way and never trained.
+\end{itemize}
+
+\paragraph{Mixers.} What receiver $i$ receives at position $p$:
+\begin{align}
+\texttt{self}:&\quad m_{i,p} = h_{i\to i,p}, \\
+\texttt{mean}:&\quad m_{i,p} = \tfrac{1}{M}\textstyle\sum_j h_{j\to i,p}, \\
+\texttt{expert\_attention}:&\quad m_{i,p} = \textstyle\sum_j w_{ij,p}\, h_{j\to i,p},
+\end{align}
+\begin{equation}
+w_{ij,p} = \operatorname{softmax}_j \frac{(Q_i x^{(i)}_{d,p}) \cdot (K_i h_{j\to i,p})}{\sqrt{32}},
+\end{equation}
+where $Q_i, K_i$ are affine maps from $C$ to 32 channels, the same at every position. So
+\texttt{expert\_attention} chooses, position by position, how much to hear each expert, from
+the receiver's own stream at the write point; \texttt{mean} hears everyone equally; and
+\texttt{self} hears no one else. \texttt{self} builds only the three translations
+$T_{i\to i}$, the others all nine.
+
+\paragraph{Decoder.} An affine map at every position, weights and bias starting at zero
+(class token apart), adds $D_i(m_i)$ to receiver $i$'s stream at $d$:
+$x^{(i)}_d \leftarrow x^{(i)}_d + D_i(m_i)$. Each expert then runs on to its own head. Figure~\ref{fig:channel} shows one receiver.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.85\linewidth]{figures/channel.pdf}
+\caption{What expert 1 hears. Every expert is read after block $a$; each stream is translated
+into expert 1's (blue: trained or fitted parts); the mixer combines them position by
+position, and \texttt{expert\_attention} takes its query from expert 1's own stream at $d$
+(dashed); the decoder's output is added to that stream. Experts 0 and 2 receive the same way.}
+\label{fig:channel}
+\end{figure}
+
+\paragraph{The nine arms of E1.} Each start (random, fitted, frozen) with each mixer
+(\texttt{mean}, \texttt{expert\_attention}, \texttt{self}). A communicating arm's \emph{twin} is the
+\texttt{self} arm with the same start, so (arm $-$ twin) leaves only hearing the others; a
+frozen arm and its twin train exactly the same weights. Trainable weights for a group of three
+range from 12,480 (ResNet, frozen, \texttt{mean} or \texttt{self}) to 242,112 (ViT, random or
+fitted, \texttt{expert\_attention}): 0.5\% to 5.9\% of the group's weights.
+
+\section{What was measured}\label{sec:metrics}
+
+\paragraph{Optimised.} Only the loss above; every quantity below is monitored, computed without
+gradient.
+
+\paragraph{Test accuracy and paired differences.} Per run, the one number of
+Section~\ref{sec:setup}. Two arms are compared by the mean over trial seeds of their
+difference, its standard deviation over trial seeds, and on how many of the 5 trial seeds it
+was above zero, written $+0.10 \pm 0.21$ (2/5).
+
+\paragraph{Hand-over accuracy.} Receiver $i$'s accuracy when its own stream at $d$ is replaced
+by $h_{j\to i}$ and it runs on through its own later blocks and head:
+\begin{equation}
+\mathrm{handover}_{j\to i} = \operatorname{mean}_n \big[\arg\max_c\, f^{(i)}_{>d}(h_{j\to i})_{n,c} = y_n\big],
+\end{equation}
+where $f^{(i)}_{>d}$ is expert $i$ from point $d$ to its answer. Near $i$'s own accuracy, the
+translation hands $i$ a stream its blocks can use; near 1\%, it does not. For $j = i$ and
+$a<d$ one affine map stands in for $i$'s own blocks between $a$ and $d$: for example,
+expert 1's stream after block~2, mapped to predict its own stream after block~4, skips its
+own blocks 3 and 4, and loses accuracy for that alone. So
+$\mathrm{handover}_{i\to i}$ is the receiver's own baseline at that pair of points, and
+$\mathrm{handover}_{j\to i} - \mathrm{handover}_{i\to i}$ is what translating from another
+expert costs on top. \emph{others} averages over the six pairs $j\neq i$, \emph{own} over the
+three with $j=i$.
+
+\paragraph{Explained share ($R^2$).} The share of $i$'s stream at $d$ that $h_{j\to i}$
+explains, over all images, positions and channels:
+\begin{equation}
+R^2_{j\to i} = 1 - \frac{\sum_{n,p} \lVert h_{j\to i,n,p} - x^{(i)}_{d,n,p}\rVert^2}{\sum_{n,p}\lVert x^{(i)}_{d,n,p} - \bar x^{(i)}_d\rVert^2},
+\end{equation}
+with $\bar x^{(i)}_d$ the per-channel mean. 1 is a perfect translation, 0 is no better than
+the mean stream, below 0 is worse. Both are measured on joint\_val: in E0 for fits alone, in E1
+before training and after every epoch.
+
+\section{E0: how well the streams translate}\label{sec:e0}
+
+E0 trained nothing. For every group of trial seeds 0--2 at $\alpha=1$, and of groups whose
+experts are trained on the same distribution of images and differ only by seed, every ordered pair of experts, and every pair of points $a \le d$ among
+embed, block 2, 4, 6, 8, 10, 12, it fitted both maps on the joint split and measured them on
+joint\_val. Every number in this section is joint\_val; only the $\alpha=1$ groups are shown.
+The seed-only groups give the same pattern.
+
+\paragraph{At the same block ($a=d$), the ViT's streams translate far better.}
+Table~\ref{tab:e0same}. A fitted map from another ViT expert's stream after block~2 hands the
+receiver 39.0\%, against its own 40.7\%; from a ResNet expert, 41.2\% against 52.7\%. After
+blocks 4 to 8 a ResNet receiver gets 23.7 to 29.1\% with least squares and 30.0 to 33.9\% with
+rotation; a ViT receiver, after blocks 4 to 10, gets 30.2 to 36.3\% with least squares. Both
+recover towards block~12. Rotation beats least squares in the ResNet from block~4 on; least
+squares beats rotation in the ViT up to block~8.
+
+\begin{table}[h]\centering\small
+\caption{E0, $a = d$: hand-over accuracy from another expert (\%, joint\_val, mean over six
+ordered pairs and trial seeds 0--2, $\alpha=1$), against the receiver's own accuracy.}
+\label{tab:e0same}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{ViT} & \multicolumn{3}{c}{ResNet} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+point & own & least squares & rotation & own & least squares & rotation \\
+\midrule
+\rows{tables/e0_same_point.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Writing later than reading costs the receiver's own baseline too.} A forward
+exchange in this testbed reads strictly before it writes, so E1 needs $d > a$.
+Table~\ref{tab:e0cand} gives the four pairs that a rule fixed before E0 was read allowed: read
+after block 2, 4, 6 or 8 and write two blocks later (embed was excluded, since there a stream
+is a linear function of the image patch, which every receiver already has). For the ResNet,
+one affine map cannot stand in for two of the receiver's own blocks: its own baseline drops to
+29.5--43.5\% against 52.7\%, and another expert's stream costs 8 to 17 points more. For the
+ViT the own baseline is 34.9--36.4\% against 40.7\%, and another expert costs 1.5 to 7.2
+points more.
+
+\begin{table}[h]\centering\small
+\caption{E0, the candidate points for E1 ($d$ two blocks after $a$): hand-over accuracy (\%)
+and $R^2$, own ($j=i$) and from others ($j\ne i$), with the fit that hands over more from
+others. Joint\_val, trial seeds 0--2, $\alpha=1$. \emph{others $-$ own} is in points. $^\ast$: the pair E1 used.}
+\label{tab:e0cand}
+\begin{tabular}{lllrrrrr}
+\toprule
+ & & & \multicolumn{3}{c}{hand-over (\%)} & \multicolumn{2}{c}{$R^2$} \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-8}
+family & $a \to d$ & fit & own & others & others $-$ own & own & others \\
+\midrule
+\rows{tables/e0_candidates.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The rule's pick.} Take the latest $a$ whose \emph{others $-$ own} is at least $-2$
+points; if none is, the pair where it is nearest zero. For the ViT this gave block~2 $\to$
+block~4 with least squares ($-1.5$); for the ResNet no pair was within 2 points and the
+fallback gave block~2 $\to$ block~4 with rotation ($-7.7$). These are E1's points and fits.
+
+\section{E1: does hearing the others help?}\label{sec:e1}
+
+Nine arms, two families, two kinds of group, trial seeds 0--4: 180 runs, none failed. Every
+number in this section is test accuracy by the rule of Section~\ref{sec:setup}, unless a
+column says joint or joint\_val.
+
+\paragraph{Every arm beats bagging on test, by the same amount as its \texttt{self} twin.}
+A \texttt{self} arm trains, for each expert, a map of its own stream after block~2 and a write
+after block~4.
+Tables~\ref{tab:e1vit} and~\ref{tab:e1resnet}. The gain over bagging is 2.3--2.5 points for
+the ViT at $\alpha=1$ and 3.5--4.1 at $\alpha=0.1$; for the ResNet, 0.66--0.79 at $\alpha=1$
+with trained translations but only 0.06--0.14 with frozen ones, and 2.5--3.0 at
+$\alpha=0.1$. Within a start, the three mixers differ by at most 0.35 points.
+
+\begin{table}[h]\centering\small
+\caption{E1, ViT: accuracy (\%) and gain over bagging (points), mean over trial seeds 0--4.
+Test unless the column says joint (the channel's training images) or jv (joint\_val).}
+\label{tab:e1vit}
+\begin{tabular}{llrrrrrrrr}
+\toprule
+ & & \multicolumn{4}{c}{$\alpha=1$} & \multicolumn{4}{c}{$\alpha=0.1$} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-10}
+start & mixer & test & $-$ bagging & joint & jv & test & $-$ bagging & joint & jv \\
+\midrule
+\rows{tables/e1_accuracy_vit.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]\centering\small
+\caption{E1, ResNet: as Table~\ref{tab:e1vit}.}
+\label{tab:e1resnet}
+\begin{tabular}{llrrrrrrrr}
+\toprule
+ & & \multicolumn{4}{c}{$\alpha=1$} & \multicolumn{4}{c}{$\alpha=0.1$} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-10}
+start & mixer & test & $-$ bagging & joint & jv & test & $-$ bagging & joint & jv \\
+\midrule
+\rows{tables/e1_accuracy_resnet.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{No communicating arm beats its twin by a margin the trial seeds can resolve.}
+Table~\ref{tab:e1twin} and Figure~\ref{fig:twin}. All 24 differences lie between $-0.24$ and
+$+0.18$ points, and 22 of them are within one standard deviation over trial seeds of zero. The
+two that are not are both ResNet at $\alpha=0.1$: fitted-\texttt{mean}, $+0.18 \pm 0.15$ (4 of
+5 trial seeds above zero), and frozen-\texttt{expert\_attention}, $+0.08 \pm 0.02$ (5 of 5). The sharper groups
+($\alpha=0.1$), where the experts know most that bagging misses (Some Right Avg Wrong 14.4 and
+14.5\%), show no larger differences than $\alpha=1$.
+
+\begin{table}[h]\centering\small
+\caption{E1: each communicating arm minus its \texttt{self} twin (same start), test accuracy
+points: mean $\pm$ standard deviation over trial seeds 0--4 (trial seeds above zero / 5).}
+\label{tab:e1twin}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llllll}
+\toprule
+ & & \multicolumn{2}{c}{ViT} & \multicolumn{2}{c}{ResNet} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+start & mixer & $\alpha=1$ & $\alpha=0.1$ & $\alpha=1$ & $\alpha=0.1$ \\
+\midrule
+\rows{tables/e1_twin.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.85\linewidth]{figures/twin.pdf}
+\caption{E1: each communicating arm minus its \texttt{self} twin, test accuracy points, one dot
+per trial seed, the bar their mean (blue: \texttt{mean}; orange: \texttt{expert\_attention}).}
+\label{fig:twin}
+\end{figure}
+
+\paragraph{Choosing whom to hear, and the start.} Table~\ref{tab:e1other}.
+\texttt{expert\_attention} $-$ \texttt{mean} is between $-0.35$ and $+0.08$ points in all twelve
+cells; with random translations it is below zero on every trial seed in three of the four
+settings. A fitted start is worth $-0.13$ to $+0.21$ points over a random one. Keeping the fit
+frozen costs the ResNet 0.30 to 0.65 points, below zero on every trial seed in all four ResNet
+cells, and the ViT 0.08 to 0.17, below zero on every trial seed only at $\alpha=0.1$.
+
+\begin{table}[h]\centering\small
+\caption{E1: other paired differences, test accuracy points, as Table~\ref{tab:e1twin}. \emph{attention} is \texttt{expert\_attention}.}
+\label{tab:e1other}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lllll}
+\toprule
+ & \multicolumn{2}{c}{ViT} & \multicolumn{2}{c}{ResNet} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+comparison & $\alpha=1$ & $\alpha=0.1$ & $\alpha=1$ & $\alpha=0.1$ \\
+\midrule
+\rows{tables/e1_other.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What the translations do once trained.} Table~\ref{tab:e1tr}, for the \texttt{mean}
+arms, others only. Random translations never come to explain the receiver's stream ($R^2$
+stays below $-0.5$) and hand over chance throughout: training finds no translation. Fitted
+translations start where E0 put them and fall as they train: the ViT's $R^2$ from 0.81 to
+0.59 and its hand-over from 34.5 to 20.7\% ($\alpha=1$); the ResNet's from 0.45 to $-0.17$ and
+21.6 to 3.5\%. Frozen ones keep the fit. Whether the translation is good, bad or absent at the end, the
+three starts end within 0.2 points of each other on test for the ViT, and the communicating
+arms level with their twins: on average over arms, accuracy does not follow how well the
+receiver's stream is reproduced (no per-run relation was examined).
+
+\begin{table}[h]\centering\small
+\caption{E1, \texttt{mean} arms: $R^2$ and hand-over accuracy (\%) of the translations from
+other experts, before training $\to$ over the 5 epochs around the best joint\_val epoch.
+Joint\_val, mean over trial seeds 0--4.}
+\label{tab:e1tr}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llllllll}
+\toprule
+ & & \multicolumn{2}{c}{random} & \multicolumn{2}{c}{fitted} & \multicolumn{2}{c}{frozen} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+family & group & $R^2$ & hand-over & $R^2$ & hand-over & $R^2$ & hand-over \\
+\midrule
+\rows{tables/e1_translation.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Fitting the channel's own images.} Averaged over arms, accuracy on the joint split
+the channel trains on exceeds joint\_val by 5.6 points (ViT, $\alpha=1$), 6.3 ($\alpha=0.1$),
+1.9 (ResNet, $\alpha=1$) and 2.1 ($\alpha=0.1$). The best joint\_val epoch falls anywhere from
+1 to 10 (median 5; 19 of the 180 runs at epoch 10).
+
+\paragraph{Hypotheses, not tested here.} (a) A translation from another expert carries little
+the receiver's own stream lacks at block~2: E0's least-squares fit keeps only the part of the
+sender's stream that predicts the receiver's, and two blocks in the experts may not yet differ
+in what they know. (b) Whatever the decoder writes, an add-on trained on the joint split can
+reach the same accuracy from the receiver's own stream, so the benefit of the channel is
+capped by what the \texttt{self} add-on already takes.
+
+\section{What this does and does not show}\label{sec:caveats}
+
+\begin{itemize}
+\item One pair of points per family, read after block~2 and written after block~4, chosen by
+E0's rule. The testbed's forward rule excluded same-point exchanges, where E0 shows another
+expert's stream handing over most of the receiver's own accuracy (ViT after block~2, 39.0\%
+against 40.7\%; ResNet after block~12, 47.8\% against 52.7\%). E5 sweeps nine more pairs.
+\item One decoder (an affine map from zero) and one kind of message (the whole translated
+stream). E2 and E3 vary them.
+\item Five trial seeds per arm: differences of about 0.2 points are within the spread over trial
+seeds, so this rules out gains larger than about half a point, not smaller ones.
+\item Ten epochs at the testbed's default rate; 19 of 180 runs had their best joint\_val epoch
+at the last one, so a longer run might add a little to some arms, though grafting found no
+change from 30 epochs.
+\item Groups of three with class skew only; groups with disjoint classes or of five experts
+were not run.
+\end{itemize}
+
+\section{Next steps}\label{sec:next}
+
+Since no E1 arm stood out, the follow-ups start from a choice among ties: a rule fixed before
+E1 was read takes the arm with the largest joint\_val accuracy over its twin, which is frozen
+\texttt{expert\_attention} for both families ($+0.19$ and $+0.10$ points on joint\_val, within
+the noise). Running now (280 runs, about 2.5 hours on the lab), all at $\alpha=1$ with trial
+seeds 0--4:
+\begin{itemize}
+\item \textbf{E2, decoders}: a bottleneck with a GELU, a modulating write (a scale and a shift
+of the receiver's own stream from what it heard), and a write behind a learned gate starting
+at zero, each with its \texttt{self} twin (60 runs);
+\item \textbf{E3, summary tokens}: each sender's stream pooled into 1, 4 or 16 tokens by learned
+queries, heard by attention from every position (30 runs);
+\item \textbf{E4, positional attention}: every position of the receiver attends over every
+position of every expert (10 runs);
+\item \textbf{E5, points}: the base design and its twin at nine more pairs of points, from
+block~2 $\to$ block~6 to block~10 $\to$ block~12 (180 runs).
+\end{itemize}
+Not run, pending a decision by the user: exchanges that read and write at the same point,
+where E0 shows the streams translate best, but which the testbed's forward rule excludes.
+
+\end{document}

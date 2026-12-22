@@ -1,0 +1,467 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\SRAW}{Some Right Avg Wrong}
+% \input inside a tabular breaks booktabs rules; the primitive input does not.
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+
+\title{Which task and model for the v4 testbed?\\[0.4ex]
+\large A CNN and a ViT whose blocks all share one residual stream}
+\author{Prepared by Claude (agent report)}
+\date{26 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Use \textbf{CIFAR-10 for both families}, with experts of \textbf{12 blocks and width 28}
+(about 83k parameters) trained for 18 epochs (CNN) or 26 epochs (ViT). On the test set, averaging three such experts beats one model with three times the
+parameters by $3.5 \pm 0.5$ points for the CNN and $5.5 \pm 0.4$ for the ViT (five and four trial seeds); in
+two trial seeds, an expert trained for three times as long got worse. CIFAR-100 does somewhat less well (bagging leads by 1.9 and 3.6 points rather than 3.0 and
+4.4, one group each), and Tiny ImageNet fails at this model size. Two caveats.
+First, a shared stream \emph{shape} is not a shared \emph{format}: an expert's later blocks
+cannot use another independently trained expert's stream, though they can when the experts start as copies of one half-trained expert (a \emph{common
+start}), which makes them less independent. Second, training 45 ViT experts takes about
+10 minutes, right at the limit we set.
+\end{abstract}
+
+\section{What the v4 testbed needs}\label{sec:need}
+
+The project studies \emph{experts}: networks trained separately, then frozen and joined by
+a trained \emph{channel} through which they exchange internal features. The reference
+without communication is \emph{bagging}: averaging the experts' predicted probabilities.
+
+The v3 testbed used a small three-stage CNN. Each stage had its own feature shape, so the
+channel needed an encoder and a decoder to translate between them. v4 restricts experts to
+models with a \emph{uniform residual stream}: one tensor shape from the first block to the
+last, to which every block adds its output~\cite{elhage}. With stream $x_\ell$ after block
+$\ell$,
+\[
+  x_\ell = x_{\ell-1} + f_\ell(x_{\ell-1}), \qquad x_\ell \in \mathbb{R}^{d\times 8\times 8}
+  \text{ for every } \ell,
+\]
+so a feature can in principle move between blocks, or between experts, without translation.
+
+This report chooses \textbf{one task for a CNN and one for a ViT} (the two may differ). A
+good pair needs:
+\begin{itemize}
+\item a task that \emph{needs} the model, so that a linear classifier on pixels does much worse;
+\item experts that are \emph{not good alone}, so that an ensemble has errors to fix;
+\item enough images where the experts \emph{disagree usefully}, for communication to act on;
+\item an ensemble that beats the obvious alternatives: one bigger model, or one expert trained longer;
+\item \emph{fast} training, because a study trains many experts;
+\item \emph{depth}, because each \emph{exchange}, in which the channel reads every expert's
+stream after one block and writes into it after a later block, needs block boundaries.
+\end{itemize}
+Section~\ref{sec:measure} turns each of these into a measurement with a threshold. To drop the
+encoder-decoder, experts must also be able to read each other's streams; Section~\ref{sec:share}
+tests that directly, by handing one expert's stream to another.
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Data.} Each task's training set is split, per class, into an \emph{expert split}
+(50\%), a \emph{joint split} (40\%, kept for training a channel) and a \emph{validation
+split} (10\%). The official test set is kept apart. Every model in this report, including the larger single models used as references, trains on the expert split only: the scarcity is deliberate,
+since it is part of what makes an ensemble worth having. On CIFAR-10 the splits hold 25,000,
+20,000 and 5,000 images, and the test set 10,000.
+
+\paragraph{Trial seeds.} A \emph{trial seed} generates one fresh group of three experts.
+A v4 study repeats each comparison over 15 trial seeds, so it trains 45 experts for each way of making experts differ that it tests (for example
+each level of class skew).
+
+\paragraph{Experts.} Both families share one skeleton (Figure~\ref{fig:expert}). A patch
+embedding turns the image into an $8\times8$ grid of width $d$, followed by $L$ blocks and a
+head (layer norm, mean over the grid, linear classifier). Each block is pre-norm:
+\[
+  x \leftarrow x + \operatorname{mix}(\operatorname{norm}(x)), \qquad
+  x \leftarrow x + \operatorname{MLP}(\operatorname{norm}(x)),
+\]
+and nothing else ever touches the stream. The families differ only in the mixing layer and
+the MLP's width (Table~\ref{tab:families}). Experts are named $L\times d$; for example
+$12\times28$ has 12 blocks of width 28.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/expert.pdf}
+\caption{An expert. Every block reads and writes a stream of the same shape, $d\times8\times8$.}
+\label{fig:expert}
+\end{figure}
+
+\begin{table}[ht]
+\caption{The two families. They differ in the first three rows and share the rest.}
+\label{tab:families}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & CNN & ViT \\
+\midrule
+Mixing layer & $3\times3$ depthwise convolution & self-attention, 4 heads \\
+MLP expansion & $4\times$ & $2\times$ \\
+Parameters at $12\times28$ & 85,158 & 82,470 \\
+\midrule
+Patch size & \multicolumn{2}{l}{4 pixels at $32\times32$, 8 at $64\times64$, giving an $8\times8$ grid} \\
+Training & \multicolumn{2}{l}{Adam, learning rate $10^{-3}$ constant, batch 256, no augmentation} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Training length.} Each model is trained to its \emph{best epoch}. We read
+validation accuracy every 2 epochs, take the three consecutive readings with the highest
+median, and call their middle epoch the best epoch. Values reported at the best epoch are the median of those three readings. For example, with
+readings of 55.0, 57.0, 58.0 and 57.6\% at epochs 22 to 28, the window 24--28 has the highest
+median, 57.6, so the best epoch is 26. Runs continue towards twice that epoch,
+to see whether longer training helps. A model's \emph{budget} is its best epoch; a study
+trains every expert for that fixed number of epochs. For comparison, v3 trained for 10 epochs at batch 128, which is as many steps as 20 epochs
+here; we call 20 epochs \emph{v3's length}. Every model, experts and larger models alike,
+uses the recipe of Table~\ref{tab:families} without any hyperparameter search.
+
+\paragraph{Candidates.} Three tasks were screened: CIFAR-10 (10 classes, $32\times32$),
+CIFAR-100 (100 classes, $32\times32$) and Tiny ImageNet (200 classes, $64\times64$). On
+CIFAR-10 we tried four sizes, $8\times20$, $8\times36$, $12\times16$ and $12\times28$:
+about 30k and 90k parameters at each depth. CIFAR-100 was tried at $8\times20$, $8\times36$
+and $12\times28$, and Tiny ImageNet at $8\times20$. Three proposals were excluded without
+training:
+\begin{itemize}
+\item MNIST, Fashion-MNIST, KMNIST, EMNIST and SVHN, where an earlier screen with a
+different recipe found small residual models above 80\% alone;
+\item pretrained ImageNet ViTs, because experts must be drawn fresh for every trial seed;
+\item a 2.8M-parameter ViT on Tiny ImageNet, which by our timing would take hours per 45 experts.
+\end{itemize}
+
+\section{What we measure, and the selection rule}\label{sec:measure}
+
+\paragraph{Notation.} A group has $M=3$ experts. For an image $x$ with label $y$, expert $i$
+gives class probabilities $p_i(x)$ and answer $\hat y_i(x) = \arg\max_c p_{i,c}(x)$.
+Accuracies are percentages over a split's images.
+
+\paragraph{Expert accuracy} is the mean over the three experts of
+$\Pr[\hat y_i(x) = y]$.
+
+\paragraph{Bagging accuracy} scores the average of the experts' probabilities:
+\[
+  \hat y_{\text{bag}}(x) = \arg\max_c \frac{1}{M}\sum_{i=1}^{M} p_{i,c}(x).
+\]
+
+\paragraph{\SRAW.} Take an image of a cat. One expert answers ``cat'' with probability
+0.5; the other two answer ``dog'' with 0.6 and 0.7. One expert is right, but the average
+says ``dog''. \SRAW{} is the share of such images: at least one expert, but not all of them,
+gets it right, and bagging still gets it wrong. With $\mathbb{1}[\cdot]$ equal to 1 when its
+condition holds and 0 otherwise,
+\[
+  \text{\SRAW} = \Pr\Big[\,1 \le \textstyle\sum_i \mathbb{1}[\hat y_i(x)=y] \le M-1
+  \ \text{and}\ \hat y_{\text{bag}}(x) \ne y\Big].
+\]
+These are the errors a channel could fix with information one expert already has.
+
+\paragraph{Agreement} is the share of expert pairs that give the same answer, averaged over
+images. High agreement means the experts are alike, and leaves an ensemble less to gain.
+
+\paragraph{Bagging minus the larger model.} The \emph{larger model} is one network of the
+same family and depth at the next width up, about three times the parameters (for
+$12\times28$ it is $12\times48$, 238k for the CNN), trained on the expert split to its own
+best epoch. We report bagging accuracy (at the experts' best epoch) minus the larger
+model's accuracy. A positive value means three experts beat spending the same parameters on
+one model. We also check that no single expert does better by training longer.
+
+\paragraph{Training time} is the minutes to train 45 experts to their budget on our lab
+machine (two RTX 6000 Ada GPUs, four jobs at once), scaled from one group of three.
+
+\begin{table}[ht]
+\caption{Requirements, fixed before any v4 training. All are read on the validation split.}
+\label{tab:rules}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Requirement & Measured as & Threshold \\
+\midrule
+Needs the model & expert accuracy minus linear classifier on pixels & $\geq 10$ points \\
+Not good alone & expert accuracy & $\leq 75\%$ \\
+Disagrees usefully & \SRAW & $\geq 10\%$ \\
+Ensembling helps & bagging accuracy minus expert accuracy & $\geq 2$ points \\
+Fast & training time & $\leq 10$ minutes \\
+Reliable & every expert above the linear classifier & all experts \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Selection rule.} Among configurations meeting every requirement in
+Table~\ref{tab:rules}, take the one with the largest bagging minus larger model. A screen
+uses one group, so any configuration within 1 point of the best counts as tied. Ties go to
+the deeper model, then to the faster one. A forward exchange reads after one block and
+writes after a later one, with a block processing each write, so $L$ blocks allow
+$\lfloor (L-1)/2\rfloor$ exchanges: three at 8 blocks, five at 12.
+
+\section{Selection on the validation split}\label{sec:select}
+
+The screen trained one group of three experts per configuration (trial seed 0), and three
+single larger models as its reference.
+
+\subsection{Which task}
+
+\begin{table}[ht]
+\caption{Each family's best configuration on each task, validation accuracy (\%). The linear
+classifier scores 37.7 on CIFAR-10, 14.0 on CIFAR-100 and 3.2 on Tiny ImageNet.}
+\label{tab:tasks}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrrrrr>{\raggedright\arraybackslash}p{2.2cm}@{}}
+\toprule
+Task & $L\times d$ & Expert & Expert $-$ & Bagging & Larger & Bagging $-$ & Some Right & Minutes & Outcome \\
+ & & & linear & & model & larger model & Avg Wrong & & \\
+\midrule
+\rows{tables/v2_tasks.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+CIFAR-10 gives both families the largest lead of bagging over the larger model
+(Table~\ref{tab:tasks}): +3.0 points for the CNN and +4.4 for the ViT. CIFAR-100, at its best size ($8\times36$), meets every requirement but leads by less: by
+1.1 points less for the CNN and 0.8 for the ViT, the latter within the screen's noise. At the
+selected size, $12\times28$, it leads by +0.6 (CNN) and +3.2 (ViT), and the ViT is over the
+time limit (Table~\ref{tab:sizes}). At this size and within our epoch caps, Tiny ImageNet fails: the CNN's larger model beats bagging, and both families fall short of 10\% \SRAW; the ViT is
+also too slow. Tiny ImageNet runs were capped at 30 (CNN) and 36 (ViT) epochs, close to their
+best epochs.
+
+\subsection{Size, depth and training length}
+
+\begin{table}[ht]
+\caption{Every CIFAR-10 configuration, and CIFAR-100 at $12\times28$; validation accuracy (\%).
+An asterisk marks a run, or its larger model, that stopped before twice its best epoch;
+its best epoch is then the best seen, and a later one is possible.}
+\label{tab:sizes}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrrrrrrr@{}}
+\toprule
+ & Task & $L$ & $d$ & Params & Best & \multicolumn{2}{c}{Expert} & Larger & Bagging & Bagging $-$ & Minutes \\
+\cmidrule(lr){7-8}
+ & & & & & epoch & v3's length & best epoch & model & & larger model & \\
+\midrule
+\rows{tables/v2_sizes.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+On CIFAR-10 (Table~\ref{tab:sizes}; one group per configuration):
+\begin{itemize}
+\item \textbf{Training length matters for the small experts.} At v3's length the 30k
+experts are 0.9--1.9 points below their best epoch; the 90k experts are within 0.4.
+Past the best epoch, accuracy stays flat or falls (Figure~\ref{fig:training}).
+\item \textbf{Size matters more for the CNN.} With every model at its best epoch, three
+times the parameters adds 2.6--4.0 points to a CNN expert and 1.0--1.7 to a ViT expert.
+\item \textbf{Depth costs at most 1.2 points.} At about 90k parameters, 12 blocks instead of 8
+lower expert accuracy by 1.2 points (CNN) and 0.3 (ViT), and raise the number of possible
+exchanges from three to five. They add little time for the CNN (3.1 to 3.3 minutes) and
+more for the ViT (6.5 to 9.8).
+\item \textbf{The families are close.} At equal size, the CNN expert is between 0.1 points
+behind and 2.6 points ahead of the ViT expert.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/training.pdf}
+\caption{Validation accuracy against training epoch for the selected configurations: the
+mean of one group's three experts, their bagging, and the mean of three larger models
+($12\times48$). Each line ends where its run stopped.}
+\label{fig:training}
+\end{figure}
+
+\subsection{The selected pairs}
+
+For the CNN, $12\times28$ on CIFAR-10 has the largest lead (+3.0). For the ViT, $8\times36$
+leads by +4.8, but $12\times28$ (+4.4) is within 1 point and deeper, so the rule takes
+$12\times28$. Table~\ref{tab:pairs} summarises both.
+
+\begin{table}[!h]
+\caption{The selected pairs.}
+\label{tab:pairs}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & CNN & ViT \\
+\midrule
+Task & CIFAR-10 & CIFAR-10 \\
+Expert & $12\times28$, 85k parameters & $12\times28$, 82k parameters \\
+Budget & 18 epochs & 26 epochs \\
+Larger model & $12\times48$, 238k parameters, 12 epochs & $12\times48$, 234k parameters, 14 epochs \\
+Training time, 45 experts & 3.3 min (re-measured: 3.4) & 9.8 min (re-measured: 9.5) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Confirmation on the test set}\label{sec:confirm}
+
+We retrained the selected pairs from new trial seeds (1--5) for their fixed budgets and read
+the test set once. Table~\ref{tab:confirm} shows the experts that differ only by their seed.
+
+\begin{table}[ht]
+\caption{Test accuracy (\%), mean $\pm$ standard error over trial seeds. $^{a}$Computed per trial seed against the best of the larger model, the
+expert at its budget, and the expert at three times its budget where that was run.}
+\label{tab:confirm}
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & CNN & ViT \\
+\midrule
+\rows{tables/v2_confirm.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+The selection holds on the test set. Bagging beats the larger model by 3.5 (CNN) and
+5.5 (ViT) points. Two further experts per family, trained on to three times their budget,
+lost 2.2 and 2.5 points; two seeds only, so this is indicative. All 63 experts trained for
+this confirmation (Tables~\ref{tab:confirm} and~\ref{tab:skew}) scored at least 39.5\% on
+validation, above the linear classifier's 37.7\%.
+
+\section{Can experts share the stream without an encoder-decoder?}\label{sec:share}
+
+A uniform stream makes every expert's features the same \emph{shape}. It does not make them
+mean the same thing: two experts may store one feature along different directions. We tested
+this directly. Expert A's stream after a given block is handed to expert B, whose remaining
+blocks finish the prediction, and B's accuracy is compared with its accuracy on its own
+stream. In each group, every expert receives from one other expert, giving three pairs.
+
+The experts here are \emph{class-skewed}, v3's way of making experts differ: each draws its
+training images with its own class mix, sampled from a Dirichlet distribution with
+$\alpha=1$. Three conditions are compared (Table~\ref{tab:conditions}). The rotation $R$ is a
+$d\times d$ orthogonal matrix fitted, without labels, on joint-split images, mapping A's
+centred stream onto B's:
+$R = \arg\min_{R^\top R=I}\lVert (X_A-\bar X_A)R - (X_B - \bar X_B)\rVert$, where each row of
+$X$ is one position of the $8\times8$ grid. It is solved by one singular value
+decomposition~\cite{maiorca}.
+
+\begin{table}[ht]
+\caption{The three hand-over conditions.}
+\label{tab:conditions}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Condition & How the experts were trained & What B receives \\
+\midrule
+Independent, raw & separately, from different seeds & A's stream as it is \\
+Independent, rotation & separately, from different seeds & A's stream after the rotation $R$ \\
+Common start, raw & one expert trains on all classes for the first & A's stream as it is \\
+ & half of the budget; three copies each finish & \\
+ & the budget alone with their own class mix~\cite{frankle} & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The common start gives up some independence: the three experts share half their
+training. The experts of Sections~\ref{sec:select}--\ref{sec:confirm}, which differ only by their seed,
+give the same picture (Table~\ref{tab:handover} in the appendix): raw streams leave the
+receiver near chance, and the rotation still loses 19.5 and 14.1 points (CNN) or 22.9 and
+11.6 (ViT) after blocks 1 and 6.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/exchange.pdf}
+\caption{A receiving expert's validation accuracy when its later blocks get another expert's
+stream, minus its accuracy on its own stream. Class-skewed experts; one group (three pairs)
+for the independent experts and three groups for the common start.}
+\label{fig:exchange}
+\end{figure}
+
+Figure~\ref{fig:exchange} shows three results:
+\begin{itemize}
+\item \textbf{Raw streams are unusable between independent experts.} The receiver falls 35--42 points, to about chance (5--12\% against 10\%), after every
+block and in both families.
+\item \textbf{A rotation is a partial fix.} It recovers all but 1.4--5.4 points at the
+embedding and after block 11, but 10--19 points are still lost after blocks 1 and 6.
+\item \textbf{A common start removes the need to translate.} The receiver stays within
+2.6 points of its own accuracy after every block.
+\end{itemize}
+
+The common start has a price (Table~\ref{tab:skew}): the experts agree 8 to 9 points more
+often and leave 1.6--1.9 points less \SRAW, while bagging is the same or slightly better.
+This rests on three trial seeds, and no channel was trained.
+
+\begin{table}[ht]
+\caption{Class-skewed experts trained independently or from a common start; test accuracy
+(\%), mean $\pm$ standard error over three trial seeds.}
+\label{tab:skew}
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{CNN} & \multicolumn{2}{c}{ViT} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & independent & common start & independent & common start \\
+\midrule
+\rows{tables/v2_skew.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Recommendation}\label{sec:recommend}
+
+\begin{enumerate}
+\item \textbf{Use CIFAR-10 and $12\times28$ for both families} (Table~\ref{tab:pairs}).
+Sharing a task was not required, but it also lets CNN and ViT results be compared directly.
+\item \textbf{Train experts for the budgets in Table~\ref{tab:pairs}}, and set them again if
+the size changes. Report the larger model in every study, as the bar the ensemble must clear.
+\item \textbf{Do not rely on the shared shape alone to drop the encoder-decoder.} Test a
+common start first: it needed no translation, at the cost of more similar experts. Where experts must stay independent, a fitted rotation is only a partial fallback: it
+recovers most of the loss at the embedding and the last blocks, but not after blocks 1 and 6.
+\item \textbf{Watch the ViT's training time.} At 9.5--9.8 minutes it is at the 10-minute
+limit. If it must be cut, use fewer trial seeds, or test fewer ways of making experts differ, before using fewer blocks; the faster alternative, $8\times36$, allows only three exchanges.
+\end{enumerate}
+
+\section{What this does and does not show}\label{sec:limits}
+\begin{itemize}
+\item The screen used one group per configuration, so differences under about 1 point
+between configurations are not meaningful. The confirmation used 2--5 trial seeds per
+measurement, not a study's 15.
+\item No model had any hyperparameter search; experts and larger models share one recipe and
+are each read at their own best epoch.
+\item No channel was trained. \SRAW{} counts errors a channel could fix, not errors it will
+fix, and handing over a whole stream is a stricter test than a gated channel needs.
+\item There is no augmentation, and the requirements deliberately select weak experts
+(about 57--59\% on CIFAR-10). Conclusions may not carry over to strong experts.
+\item Depth was compared on CIFAR-10 and CIFAR-100 only. The CNN keeps one grid size throughout (no downsampling) and is narrow; staged or wider CNNs may behave differently.
+\end{itemize}
+
+\begingroup\small
+\begin{thebibliography}{9}\setlength{\itemsep}{0pt}
+\bibitem{elhage} N.~Elhage et al. \emph{A Mathematical Framework for Transformer Circuits}.
+Transformer Circuits Thread, 2021.
+\bibitem{maiorca} V.~Maiorca et al. \emph{Latent Space Translation via Semantic Alignment}.
+NeurIPS, 2023.
+\bibitem{frankle} J.~Frankle et al. \emph{Linear Mode Connectivity and the Lottery Ticket
+Hypothesis}. ICML, 2020.
+\end{thebibliography}
+\endgroup
+
+\appendix
+\section{Every stream hand-over result}\label{app:handover}
+
+\begin{table}[ht]
+\caption{A receiving expert's validation accuracy (\%) when its later blocks get another
+expert's stream. ``Seed only'' experts differ only by their seed. ``Linear map'' replaces the
+rotation with an unconstrained least-squares $d\times d$ map. ``Alone'' is the receiver's
+accuracy on its own stream, and ``pairs'' the number of expert pairs averaged.}
+\label{tab:handover}
+\centering\footnotesize
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ & Experts, how handed over & embedding & block 1 & block 6 & block 11 & alone & pairs \\
+\midrule
+\rows{tables/v2_exchange.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

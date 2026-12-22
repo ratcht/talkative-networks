@@ -1,0 +1,767 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcommand{\self}{\texttt{self}}
+\newcommand{\mean}{\texttt{mean}}
+
+\title{Damaged inputs: when an expert's own image is damaged,\\ does hearing the other experts help it?\\[0.4ex]
+\large The v4 damaged-inputs experiment, ResNet and ViT on CIFAR-100}
+\author{Prepared by Claude (agent report)}
+\date{10 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three frozen networks (\emph{experts}) of one family each get their own copy of every CIFAR-100
+image, and each copy is damaged with probability 1/2, independently. A small trained channel lets
+each expert replace part of its internal stream by what it hears. Three versions of the channel
+(\emph{arms}) are compared: the expert hears only itself (\self, the control), the average of
+the three experts (\mean), or a learned choice among them (attention). There are 120 runs: two
+families, three kinds of damage and a reference with none, three arms, and five trial seeds (five
+different groups of experts) for each.
+
+\textbf{The measure} is each expert's own test accuracy on its damaged copies for which another
+expert holds a clean copy (on average 3 in 4 of its damaged copies); below, its \emph{accuracy
+with a clean sender}. That is where hearing can help; it is not the group's accuracy. In accuracy
+points:
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item \textbf{Noisy images: hearing beats \self{} by 7.1 to 12.1 points, on every trial seed.}
+  The expert's copy still shows the image, so \self{} is a real competitor. It reaches 28.8 to
+  31.4\%, and the hearing arms 37.4 to 40.9\% (Table~\ref{tab:hearing}).
+\item \textbf{Blank and noise copies: something arrives, far from all of it.} The copy shows
+  nothing of the image, so \self{} is at chance (1.0\%) by construction and the comparison only
+  measures how much arrives: 9.3 to 23.8\%, above chance on every trial seed, where a frozen
+  expert on a clean copy gets 41.5\% (ViT) and 52.9\% (ResNet).
+\item \textbf{The group's averaged answer barely moves:} $-0.9$ to $+0.4$ points against \self{}
+  with blank and noise copies, $+0.9$ to $+1.9$ with noisy images. On the ResNet with blank or
+  noise copies, no trained arm beats simply leaving the damaged experts out of the average
+  (Table~\ref{tab:group}).
+\item \textbf{After ten epochs, choosing whom to hear is ahead of hearing everyone.} Attention
+  is ahead of \mean{} on all five trial seeds in all six cells, by 1.6 to 13.1 points
+  (Table~\ref{tab:choosing}). On blank and noise copies \mean{} was still rising when training
+  stopped, so the gap there may shrink with longer training.
+\item \textbf{The controls on the per-expert gain agree} (Table~\ref{tab:controls}). With the
+  other experts' streams taken from another image, an expert with a noisy image falls 16.7 to
+  25.5 points below \self{} instead of rising above it. With no copy damaged, every arm is
+  within 0.3 points of \self.
+\end{enumerate}
+By the rule fixed before the runs (ahead of \self{} on all five trial seeds, and by at least 5
+points on average), both hearing arms pass in all twelve comparisons of points 1 and 2; in point
+2 that is a weak test, since it only asks hearing to reach 6\%. Main caveat: on blank and noise copies the size differs a lot between trial seeds (attention $-$
+\self{} from $+7.3$ to $+32.7$ on the ViT's blank copies). Five trial seeds settle the sign, not
+the size.
+\end{abstract}
+
+\section{The question}\label{sec:question}
+
+Our earlier v4 experiments joined frozen experts through a trained channel in their residual
+streams. In each, the channel in which an expert hears the others was compared with the same
+channel in which it hears only itself (\self). No design was clearly ahead of \self.
+
+In all of them every expert saw the same image, so nothing an expert heard was something its own
+input lacked. This experiment removes that: an expert's own copy of the image is sometimes
+damaged, and another expert may hold a clean one. The setting follows multi-agent perception
+(Who2com and When2com, Liu et al.\ 2020), where some agents' inputs are degraded and each agent's
+own output is what is measured. Those systems train every network end to end. Ours keeps the
+experts frozen, so whether a frozen expert can take up another's stream at all is part of the
+question.
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Terms.}
+\begin{itemize}
+\item An \emph{expert} is one frozen network; a \emph{group} is three experts of one family. The
+  \emph{group's answer} is the average of the three experts' class probabilities.
+\item A \emph{trial seed} fixes one group and every random draw of its run. Every arm of a trial
+  seed uses the same experts and the same copies, so arms are compared trial seed by trial seed.
+\item A \emph{copy} is one expert's own version of an image; every expert gets one of each
+  image. A copy is \emph{damaged} or \emph{clean}. For an expert with a damaged copy, a
+  \emph{clean sender} is another expert whose copy of the same image is clean.
+\item A \emph{condition} is what a damaged copy is (Table~\ref{tab:conditions}). An \emph{arm}
+  is what a receiving expert hears (Table~\ref{tab:arms}).
+\item \emph{Before training} is the group before the channel has trained at all: the channel
+  writes nothing and each expert answers alone from its copy. It is the first point of every
+  curve.
+\end{itemize}
+
+\paragraph{Data.} CIFAR-100. The 50,000 training images are split per class into three parts:
+25,000 that trained the experts, 20,000 that train the channel (the \emph{joint} split), and
+5,000 used only to pick the epochs each run is read at (\emph{joint\_val}). The 10,000 test
+images are only read.
+
+\paragraph{Experts.} Two families, each with one residual stream of the same shape after every
+block, trained beforehand with their usual recipes (random shift and flip included) and frozen:
+\begin{itemize}
+\item \textbf{ResNet:} 12 pre-activation blocks of width 64 on a $16\times16$ grid: 256
+  positions of 64 channels.
+\item \textbf{ViT:} 12 blocks of width 96 on $4\times4$ patches: 64 patch positions and a class
+  token, 65 positions of 96 channels. The head reads the class token.
+\end{itemize}
+The three experts of a group were each trained on the same 25,000 images with the classes in
+their own proportions (drawn from a Dirichlet distribution with concentration 1), so each is
+stronger on some classes. They are the groups of our previous frozen-expert experiment.
+Table~\ref{tab:frozen} shows what they do alone.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{a blank or noise copy leaves a frozen expert at chance, and a noisy image costs it
+more than half its accuracy.} Test accuracy (\%) before training, mean of five trial seeds. The
+last three columns are each expert on all its damaged copies in that condition, with or without
+a clean sender.}
+\label{tab:frozen}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & each expert, & group, all & \multicolumn{3}{c}{each expert, on a damaged copy} \\
+\cmidrule(l){4-6}
+family & clean copy & copies clean & blank & noise & noisy image \\
+\midrule
+\rows{tables/frozen.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Copies and conditions.} Each of the three copies of an image is damaged with
+probability 1/2, independently. So 0, 1, 2 or 3 copies of an image are damaged on 12.5\%, 37.5\%,
+37.5\% and 12.5\% of images, and a damaged copy has a clean sender with probability 3/4.
+Table~\ref{tab:conditions} lists what a damaged copy is.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{three kinds of damage and a reference with none.} A clean copy is the image itself.
+Noise strengths are on the 0--1 pixel scale.}
+\label{tab:conditions}
+\begin{tabular}{@{}lp{0.40\linewidth}p{0.36\linewidth}@{}}
+\toprule
+condition & a damaged copy is & what the condition is for \\
+\midrule
+clean & never damaged & the reference: our earlier setting with this experiment's channel \\
+blank & one flat colour, the images' mean & hearing against not hearing; a blank sender adds
+  only a constant to an average \\
+noise & Gaussian noise with the images' mean and spread, no image in it & choosing whom to hear;
+  a noise sender puts noise into an average \\
+noisy image & the image plus Gaussian noise of standard deviation 0.10 & a damaged expert that
+  still has something of its own \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Training copies are drawn afresh for every batch. The copies of joint\_val and test are
+drawn once per trial seed and kept. Which copies are damaged does not depend on the condition, so
+on one trial seed the blank, noise and noisy-image runs damage the same copies. No arm is told
+which copies are damaged.
+
+Toy example, one test image of a truck: expert 1's copy is clean, expert 2's and expert 3's are
+damaged. Under \self, expert 1 answers from the truck and the other two have nothing. Under
+\mean, experts 2 and 3 each hear a third of expert 1, and expert 1 hears itself diluted by two
+damaged streams. Under attention, experts 2 and 3 can pick expert 1, and expert 1 can keep to
+itself.
+
+\paragraph{Notation.} Experts are indexed by $i$ (the receiver) and $j$ (a sender), positions of
+the stream by $p$, images by $n$; $y_n$ is the label. $x^{(i)}_{a,p}$ and $x^{(i)}_{d,p}$ are
+expert $i$'s stream at position $p$ after block 2 (the \emph{read point}) and after block 4 (the
+\emph{write point}). $d_{n,i} = 1$ if expert $i$'s copy of image $n$ is damaged. $\sigma$ is the
+logistic function.
+
+\paragraph{The channel.} Figure~\ref{fig:channel} shows one receiver. The channel has three
+parts.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{figures/channel.pdf}
+\caption{What receiver $i$ does with one image. Each expert runs its first two blocks on its own
+copy. The receiver's blocks 3--4 run on; a gated write then blends its stream with what it
+received, and blocks 5--12 continue from the blend. The grey parts are frozen or fixed; only the
+two blue parts train. The mixer is what the arms differ in. The dashed edge exists only under
+attention.}
+\label{fig:channel}
+\end{figure}
+
+\emph{1. Translations, fitted once and then fixed.} Experts trained apart do not share a basis
+for their streams, so receiver $i$ hears sender $j$ through an affine map, the same at every
+position, from $j$'s stream at the read point to $i$'s at the write point:
+\[
+h_{j\to i,p} = W_{j\to i}\, x^{(j)}_{a,p} + b_{j\to i}.
+\]
+Each map is fitted once on the joint split's clean images, without labels, to predict
+$x^{(i)}_{d}$ from $x^{(j)}_{a}$, and is not trained afterwards. From another expert the fitted
+maps account for 0.81 (ViT) and 0.45 (ResNet) of the receiver's stream
+(Table~\ref{tab:fits}, with the details of the fits). The receiver's own stream is translated
+too ($j = i$): it is what \self{} hears.
+
+\emph{2. The mixer} combines what receiver $i$ hears into $m_{i,p}$, position by position. It is
+the only thing that differs between the arms (Table~\ref{tab:arms}). Under attention the weights
+are a softmax over the three experts, with the query from the receiver's own stream at the write
+point and the keys from what it hears:
+\[
+w_{ij,p} = \operatorname*{softmax}_{j}\; \frac{\big(Q_i\, x^{(i)}_{d,p}\big)\cdot\big(K_i\, h_{j\to i,p}\big)}{\sqrt{32}},
+\]
+where $Q_i$ and $K_i$ are trained affine maps to 32 dimensions, the same at every position.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the three arms differ only in what the receiver hears; \self{} and \mean{} train
+exactly the same weights.} Trained weights are for the group of three; each expert alone has
+896,164 (ResNet) or 1,363,012 (ViT) weights, all frozen.}
+\label{tab:arms}
+\begin{tabular}{@{}llrrp{0.33\linewidth}@{}}
+\toprule
+ & & \multicolumn{2}{c}{trained weights} & \\
+\cmidrule(lr){3-4}
+arm & receiver $i$ receives $m_{i,p}$ & ResNet & ViT & what the arm rules out \\
+\midrule
+\self & $h_{i\to i,p}$ & 12,867 & 57,030 & that the trained write alone copes with a damaged
+  copy \\
+\mean & $\tfrac13 \sum_{j} h_{j\to i,p}$, own included & 12,867 & 57,030 & that hearing is
+  enough and choosing adds nothing \\
+attention & $\sum_{j} w_{ij,p}\, h_{j\to i,p}$, own included & 25,347 & 75,654 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{3. The write.} A receiver with a damaged copy has to drop its own stream, and one with a
+clean copy has to keep it, so the write blends instead of adding. At each position a gate
+$g_{i,p}$ sets how much of the receiver's own stream is replaced by a trained affine map $A_i$ of
+what it received:
+\[
+x'^{(i)}_{d,p} = (1 - g_{i,p})\, x^{(i)}_{d,p} + g_{i,p}\, A_i(m_{i,p}),
+\qquad
+g_{i,p} = \frac{\sigma(u_{i,p} - 3) - \sigma(-3)}{1 - \sigma(-3)},
+\qquad
+u_{i,p} = v_i \cdot \big[x^{(i)}_{d,p}\,;\, m_{i,p}\big] + c_i .
+\]
+The gate reads the receiver's own stream and what it received through one trained linear map
+($v_i$, $c_i$), as in Highway Networks (Srivastava et al.\ 2015). With $g = 0$ the expert runs
+as if alone; with $g = 1$ it continues from what it received. Before training $v_i = 0$ and
+$c_i = 0$, so $g = 0$ exactly and every run starts as three experts answering alone. All three
+arms have the same write.
+
+\paragraph{What is optimised.} Only the mixer's and the write's maps train. Each expert is
+trained on its own answer after hearing, $z_{n,i}$, on the joint split's training copies:
+\[
+L = \frac{1}{3B} \sum_{n=1}^{B} \sum_{i=1}^{3} \operatorname{CE}(z_{n,i},\, y_n),
+\]
+with $B = 128$ images per batch, for 10 epochs of Adam at $10^{-3}$. Gradients reach the write
+and the mixer through the frozen blocks 5--12. Everything in Section~\ref{sec:measures} is only
+measured: nothing trains on it.
+
+\section{What is measured, and the rule}\label{sec:measures}
+
+Every measure is computed after every epoch. Accuracies are on test unless a caption says
+otherwise.
+
+\paragraph{The main measure: an expert's accuracy with a clean sender.} Take every (image,
+expert) pair in which the expert's own copy is damaged and at least one other expert's copy is
+clean. An expert's \emph{accuracy with a clean sender} is the share of those pairs in which that
+expert's own answer $\hat y_{n,i}$, after hearing, is right:
+\begin{gather*}
+\text{accuracy with a clean sender} = \frac{\big|\{(n,i) \in S : \hat y_{n,i} = y_n\}\big|}{|S|},
+\\
+S = \Big\{(n,i) : d_{n,i} = 1,\ \textstyle\sum_{j \ne i} (1 - d_{n,j}) \ge 1 \Big\}.
+\end{gather*}
+In the truck example, experts 2 and 3 on that image are both in $S$ and expert 1 is not. $S$
+depends only on which copies are damaged, so it is the same set for every arm and condition of a
+trial seed. The measure is each expert's own answer, not the group's. Reference points: 1\% is chance; before training it
+is the frozen expert alone on such a copy; a frozen expert on a clean copy gets 41.5\% (ViT) and
+52.9\% (ResNet) (Table~\ref{tab:frozen}).
+
+\paragraph{What the comparison with \self{} means in each condition.} The measure is built for
+the place where hearing can help, and that makes the comparison lopsided in two conditions:
+\begin{itemize}
+\item \emph{Blank and noise copies.} The copy holds nothing of the image and \self{} hears only
+  its own stream, so \self{} is at chance by construction. Any accuracy above 1\% is ahead of
+  it. The question there is whether anything arrives through a frozen expert, and how much;
+  \self{} is a floor, not a competitor.
+\item \emph{Noisy images.} The copy still holds the image, and \self{} can learn to make better
+  use of it. Here \self{} is a competitor.
+\end{itemize}
+
+\paragraph{The other measures.}
+\begin{itemize}
+\item \emph{Accuracy on damaged copies with no clean sender:} every copy of the image is
+  damaged.
+\item \emph{The group's answer:} accuracy of the averaged probabilities over all test images,
+  whatever their copies.
+\item \emph{Bagging over the clean copies only:} the frozen experts' averaged answer with every
+  expert that has a damaged copy left out (all three kept when none is clean), and no channel.
+  It uses the knowledge of which copies are damaged, which no arm has, so it is a reference and
+  not a method. A group that only reaches it has done no more than quieten its damaged experts.
+\item \emph{Shuffled senders:} one more pass over the same copies, in which each expert hears
+  its own stream for its own image but the other two experts' streams for the \emph{next} image
+  of the evaluation batch (the last image hears the first's; batches hold 2,000 images in the
+  test set's order, so the next image is almost always of another class). If an expert's gain
+  comes from what the others hold about this image, the gain disappears. The others' streams are
+  then about another image, so ``has a clean sender'' means nothing in this pass: it is recorded
+  over all of an expert's damaged copies.
+\end{itemize}
+
+\paragraph{The rule, fixed before any run.} Each run is boiled down to one number per measure:
+take the trained epoch with the highest joint\_val accuracy of the group's answer, the five
+epochs around it, and the measure's median over those five. Arms are compared trial seed by
+trial seed. An arm counts as \emph{separated} from \self{} if it is ahead on all five trial
+seeds and by at least 5 points on average. For attention against \mean{} the bar is to be ahead
+on all five trial seeds. The 5 points were set against our earlier frozen-expert experiment,
+where the paired differences between arms were a few tenths of a point. On blank and noise
+copies, where \self{} is at 1\%, the rule only asks that hearing reaches 6\%: a pass there is a
+weak test, and the informative number is how far hearing gets. Only on noisy images does a pass
+mean beating a competitor. The rule picks the
+epochs by the group's accuracy although accuracy with a clean sender is per expert;
+Table~\ref{tab:epochs} repeats the comparisons with every run read at its last five epochs, a
+check that was not fixed before the runs.
+
+\section{Results}\label{sec:results}
+
+4 conditions $\times$ 3 arms $\times$ 2 families $\times$ 5 trial seeds $=$ 120 runs; all
+finished.
+
+\subsection{Hearing against \self}\label{sec:hearing}
+
+\begin{table}[H]\centering\small
+\setlength{\tabcolsep}{3.6pt}
+\caption{\tldr{with a clean sender, an expert with a damaged copy is 7 to 23 points above \self{}
+on average, and ahead on every trial seed.} Accuracy with a clean sender (Section~\ref{sec:measures}): each
+expert's test accuracy (\%) on its damaged copies that have a clean sender, mean of five trial
+seeds. ``Before'': before training. Differences are paired by trial seed: mean [lowest, highest
+trial seed]. Both hearing arms pass the rule in every row. The last column says what that pass
+is against: a \self{} that is at chance by construction (a weak test), or one that competes.}
+\label{tab:hearing}
+\begin{tabular}{@{}lrrrrlll@{}}
+\toprule
+copies & before & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self & \self{} is \\
+\midrule
+\rows{tables/hearing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+All twelve comparisons pass the rule (Table~\ref{tab:hearing}), and still do when every run is
+read at its last five epochs instead (Table~\ref{tab:epochs}). They are two different claims.
+\begin{itemize}
+\item \emph{Blank and noise copies: something arrives, far from all of it.} With a clean sender
+  an expert reaches 9.3 to 15.3\% under \mean{} and 20.1 to 23.8\% under attention, against
+  41.5\% and 52.9\% for a frozen expert on a clean copy. The lowest single trial seed is $+3.0$
+  points above \self{} (\mean, ResNet, blank).
+\item \emph{Noisy images: hearing beats a \self{} that itself improves.} \self{} rises from 18.9
+  to 31.4\% (ViT) and from 13.9 to 28.8\% (ResNet): the trained write alone recovers that much.
+  Hearing adds 7.1 to 12.1 points more, and the trial seeds agree closely (lowest $+6.6$).
+\end{itemize}
+Figure~\ref{fig:seeds} shows the trial seeds one by one. On blank and noise copies they are far
+apart, while every one of them is above \self.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.9\linewidth]{figures/trial_seeds.pdf}
+\caption{Accuracy with a clean sender, one dot per trial seed and a dash at their mean: each expert's test
+accuracy on its damaged copies that have a clean sender. The means are Table~\ref{tab:hearing}'s.}
+\label{fig:seeds}
+\end{figure}
+
+\subsection{Choosing: attention against \mean}\label{sec:choosing}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{attention is ahead of \mean{} on every trial seed, and \mean{} depends on how many
+of the other two copies are clean while attention hardly does.} Left: attention $-$ \mean{} on
+accuracy with a clean sender, in points, mean [lowest, highest trial seed], and on how many trial seeds
+attention is ahead. Right: each expert's test accuracy (\%) on its damaged copies when exactly
+one, or both, of the other two copies are clean.}
+\label{tab:choosing}
+\begin{tabular}{@{}llcrrrr@{}}
+\toprule
+ & & & \multicolumn{2}{c}{\mean} & \multicolumn{2}{c}{attention} \\
+\cmidrule(lr){4-5}\cmidrule(l){6-7}
+copies & attention $-$ \mean & ahead & one clean & both clean & one clean & both clean \\
+\midrule
+\rows{tables/choosing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Attention is ahead on all five trial seeds in all six cells (Table~\ref{tab:choosing}), which is
+all its bar asked; no size was required. It is ahead by the most on noise copies
+($+13.0$ and $+13.1$) and by the least on noisy images ($+1.6$ and $+3.6$). On noise copies,
+\mean{} with one clean sender reaches about half of what it reaches with two (8.2 against 16.3
+on the ViT, 7.4 against 16.0 on the ResNet); across the six rows attention loses 0.4 to 2.5
+points.
+
+Two qualifications. First, ten epochs were not enough for \mean{} on blank and noise copies:
+it is still rising at epoch 10 while attention has flattened (Figure~\ref{fig:epochs}), so with
+longer training the gap there may be smaller. Second, one case goes the other way
+(Table~\ref{tab:nobody}): when all three copies are noisy images, \mean{} gains 3.5 and 3.3
+points over \self{} and attention 1.3 and 0.5.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.9\linewidth]{figures/epochs.pdf}
+\caption{Accuracy with a clean sender after every epoch of joint training, mean of five trial seeds; epoch
+0 is before training.}
+\label{fig:epochs}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with no clean sender, blank and noise copies leave every arm at chance; three
+noisy images still help each other, and \mean{} more than attention.} Each expert's test accuracy
+(\%) on its damaged copies when no other copy is clean; differences from \self{} in points, with
+the number of trial seeds ahead.}
+\label{tab:nobody}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+copies & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/nobody.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Two controls: another image, and no damage}\label{sec:controls}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with the others' streams taken from another image, an expert with a noisy image
+does far worse than \self; on blank and noise copies it is at chance, as it must be.} Each expert's test accuracy (\%) on all its damaged
+copies, in the ordinary pass and with shuffled senders (Section~\ref{sec:measures}); both passes
+are over the same copies. Under \self{} the two passes are the same.}
+\label{tab:shuffled}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{\mean} & \multicolumn{2}{c}{attention} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+copies & \self & ordinary & shuffled & ordinary & shuffled \\
+\midrule
+\rows{tables/shuffled.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+On blank and noise copies the shuffled pass can only give chance, since nothing about the image
+then reaches the expert; 1.0\% there checks the pipeline and no more
+(Table~\ref{tab:shuffled}). The informative rows are the noisy images. There accuracy falls to
+6.0--12.4\%, which is 16.7 to 25.5 points below \self. So on noisy images the gain needs streams
+about the same image. That the fall goes below \self{} also says the trained gate does not close
+on a stream about another image; the control cannot say why. The ordinary columns are lower than Table~\ref{tab:hearing}'s because they include the
+damaged copies with no clean sender.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with no copy damaged, hearing the others changes nothing.} The clean condition:
+test accuracy (\%), mean of five trial seeds; differences from \self{} in points, mean [lowest,
+highest trial seed]. ``Before'': before training, the frozen experts alone.}
+\label{tab:clean}
+\begin{tabular}{@{}lrrrrll@{}}
+\toprule
+ & before & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/clean.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the clean condition the arms are within 0.3 points of \self{} on each expert's accuracy and
+within 0.1 on the group's answer (Table~\ref{tab:clean}), as in our earlier experiments. The
+trained write itself does something on the ViT, in every arm, \self{} included: each expert
+rises from 41.5 to 43.5\%.
+
+\subsection{The group's answer}\label{sec:group}
+
+\begin{table}[H]\centering\small
+\setlength{\tabcolsep}{4.5pt}
+\caption{\tldr{hearing moves the group's answer by less than a point with blank and noise copies
+and by one to two points with noisy images; on the ResNet with blank or noise copies no trained
+arm beats leaving the damaged experts out.} The group's test accuracy (\%) over all test images,
+mean of five trial seeds. ``Before'': before training, the frozen experts averaged on their
+copies. ``Clean only'': bagging over the clean copies only, which uses the knowledge of which
+copies are damaged (Section~\ref{sec:measures}). Differences from \self{} in points, with the
+number of trial seeds ahead.}
+\label{tab:group}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+copies & before & clean only & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/group.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:group} has three readings.
+\begin{itemize}
+\item \emph{Against \self.} With blank and noise copies \mean{} is behind ($-0.4$ to $-0.9$)
+  and attention ahead by $+0.2$ to $+0.4$, not on every trial seed. With noisy images both are
+  ahead on all five trial seeds, by $+0.9$ to $+1.9$.
+\item \emph{Against the start.} Every trained arm, \self{} included, is far above the frozen
+  experts averaged on their copies (for example 49.5 against 34.4 on the ResNet with blank
+  copies). Most of the group's gain from training therefore does not need hearing.
+\item \emph{Against bagging over the clean copies only.} On the ViT every trained arm is above
+  it. On the ResNet with blank and noise copies none is: 48.4 to 49.9 against 50.2.
+\end{itemize}
+Two things work against the group's answer. With blank and noise copies in the group, hearing
+costs an expert up to a point on its clean copies (Table~\ref{tab:cost}). And for the group,
+attention gains on the images with one clean copy ($+0.8$ to $+3.3$) but loses on five of the
+six rows with three (Table~\ref{tab:bycopies}).
+
+\section{What this shows, and what it does not}\label{sec:discussion}
+
+\paragraph{Shown.} A frozen expert can take up another frozen expert's stream through a fixed
+linear translation and a small trained write, when its own input lacks what the other holds. On
+noisy images, where \self{} competes, an expert is 7.1 to 12.1 points above \self{} with a clean
+sender, 0.5 to 3.5 above with none, and 16.7 to 25.5 below when the others' streams are about
+another image.
+Table~\ref{tab:controls} puts the controls side by side; on blank and noise copies three of them
+can only come out one way, and are checks of the pipeline. How the trained gate and attention
+weights differ between damaged and clean copies is in Tables~\ref{tab:gate}
+and~\ref{tab:weights}.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{on noisy images each expert's gain comes from streams about the same image, and
+most of it needs a clean sender; for the group's answer, one reference is not beaten on the
+ResNet.} Every control of the experiment, the other reading of the result that it tests, and what
+it showed. ``As it must be'': with blank and noise copies nothing about the image can reach the
+expert in that control, so only chance is possible.}
+\label{tab:controls}
+\begin{tabular}{@{}p{0.21\linewidth}p{0.33\linewidth}p{0.38\linewidth}@{}}
+\toprule
+control & the other reading it tests & outcome \\
+\midrule
+the \self{} arm & the trained write alone copes with a damaged copy & blank, noise: 1.0\%, as
+  it must be. Noisy images: partly; hearing still adds 7.1 to 12.1 points
+  (Table~\ref{tab:hearing}) \\[2pt]
+shuffled senders & any stream from an expert with a clean copy helps, whatever image it is
+  about & blank, noise: 1.0\%, as it must be. Noisy images: no, 6.0--12.4\%, far below \self{}
+  (Table~\ref{tab:shuffled}) \\[2pt]
+no clean sender & the gain does not need a clean copy & blank, noise: 1.0--1.1\%, as it must
+  be. Noisy images: partly; three noisy copies still add 0.5 to 3.5 points
+  (Table~\ref{tab:nobody}) \\[2pt]
+the clean condition & the new write or the per-expert loss separates the arms by itself & no:
+  every arm within 0.3 points of \self{} (Table~\ref{tab:clean}) \\[2pt]
+bagging over the clean copies only & the group has only learnt to quieten its damaged experts &
+  not excluded on the ResNet with blank and noise copies; excluded elsewhere
+  (Table~\ref{tab:group}) \\[2pt]
+every run read at epochs 6--10 & the result depends on which epochs the rule reads & no: every
+  difference stays ahead on all five trial seeds (Table~\ref{tab:epochs}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Not shown.}
+\begin{itemize}
+\item \emph{A better ensemble.} The group's answer moves by $-0.9$ to $+1.9$ points, and on the
+  ResNet with blank or noise copies no trained arm beats bagging over the clean copies only
+  (Table~\ref{tab:group}).
+\item \emph{That most of the sender's information arrives.} On blank and noise copies an expert
+  with a clean sender reaches at most 23.8\% (Table~\ref{tab:hearing}), against 41.5\% and
+  52.9\% for a frozen expert on a clean copy (Table~\ref{tab:frozen}).
+\item \emph{Anything about undamaged inputs.} The clean condition is as flat as our earlier
+  experiments.
+\item \emph{A comparison of tuned arms.} Every arm ran at one setting (10 epochs, Adam at
+  $10^{-3}$, batches of 128). None was tuned, \self{} included.
+\item \emph{Stable sizes on blank and noise copies.} The gain there differs by as much as 25
+  points between trial seeds (Table~\ref{tab:hearing}), and the gap between attention and
+  \mean{} is a ten-epoch reading (Figure~\ref{fig:epochs}).
+\end{itemize}
+
+\paragraph{Expectations.} The direction of every expectation written before the runs held
+(Table~\ref{tab:expectations}). Two sizes were wrong: hearing on blank and noise copies was
+expected near 34.4\% (ViT) and 21.8\% (ResNet), the accuracy of a frozen expert whose whole
+stream is replaced by another expert's translated stream, and came out lower except for
+attention on the ResNet; and attention was expected close to \mean{} on blank copies and came out $+5.5$ and
+$+10.9$ ahead.
+
+\paragraph{Hypotheses, not tested here.}
+\begin{itemize}
+\item \emph{Why \mean{} trails attention.} By construction an average includes the damaged
+  copies' streams, the receiver's own among them; the hypothesis is that this is what holds
+  \mean{} back. It fits \mean{} halving on noise copies when only
+  one other copy is clean (Table~\ref{tab:choosing}), and \mean{} leading when all three copies
+  are noisy images, where averaging three noisy views of one image may cancel some noise
+  (Table~\ref{tab:nobody}).
+\item \emph{Why the group's answer hardly moves.} A damaged expert that has risen to 20\% is
+  still far weaker than the clean experts averaged with it.
+\item \emph{Why so little arrives.} The translation is one fixed affine map per pair, fitted
+  without labels (Table~\ref{tab:fits}).
+\item \emph{Why trial seeds differ so much on blank and noise copies.} Unknown. One candidate is
+  how well a particular group's streams translate into each other.
+\end{itemize}
+
+\paragraph{Choices in the build that were the writer's, not the project's.}
+\begin{itemize}
+\item The gate starts exactly closed, where Highway Networks start it nearly closed, so that
+  the first point of every curve is still the frozen experts alone.
+\item The same copies are damaged in every condition of a trial seed.
+\item Noise and noisy-image copies are clipped to the pixel range.
+\item Runs are read at the epochs picked by the group's joint\_val accuracy, the project's
+  standing rule, although accuracy with a clean sender is per expert (Table~\ref{tab:epochs} checks
+  this).
+\end{itemize}
+
+\paragraph{Open, for a next step.}
+\begin{itemize}
+\item Whether the margin survives when the difference between the experts' inputs comes from
+  augmentation (each expert its own shift, flip or crop of the image) instead of damage. That
+  experiment uses the same experts and channel.
+\item Translations that train, and other read and write points, to raise what arrives.
+\item Longer training, for the size of the gap between attention and \mean.
+\item Fifteen trial seeds, for the sizes on blank and noise copies.
+\end{itemize}
+
+\section*{References}
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+\item Y.-C.~Liu, J.~Tian, C.-Y.~Ma, N.~Glaser, C.-W.~Kuo, Z.~Kira. Who2com: collaborative
+  perception via learnable handshake communication. ICRA 2020.
+\item Y.-C.~Liu, J.~Tian, N.~Glaser, Z.~Kira. When2com: multi-agent perception via communication
+  graph grouping. CVPR 2020.
+\item R.~K.~Srivastava, K.~Greff, J.~Schmidhuber. Highway networks. arXiv:1505.00387, 2015.
+\end{itemize}
+
+\appendix
+\section{Further tables}\label{sec:more}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{a fixed translation accounts for most of a ViT's stream but under half of a
+ResNet's when it comes from another expert.} Share of the receiver's stream at the write point
+that the translation explains ($R^2$ over every position and channel of the joint split, which
+the maps were fitted on): 1 would be an exact prediction, 0 no better than the stream's mean.
+Mean over five trial seeds [lowest, highest pair]. The ViT's maps are fitted by least squares,
+with a map of its own for the class token; the ResNet's are restricted to a rotation and a
+shift. Both are the choices of our earlier experiments.}
+\label{tab:fits}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+family & fit & its own stream ($j = i$) & another expert's ($j \ne i$) \\
+\midrule
+\rows{tables/fits.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{in the blank and noise conditions hearing costs an expert about a point on its
+clean copies under \mean{} and less under attention; with noisy images it helps them.} Each
+expert's test accuracy on its clean copies in the damaged conditions: \self{} (\%), and each
+hearing arm's difference from it in points, mean [lowest, highest trial seed], with the number
+of trial seeds ahead.}
+\label{tab:cost}
+\begin{tabular}{@{}lrlclc@{}}
+\toprule
+copies & \self & \mean{} $-$ \self & ahead & attention $-$ \self & ahead \\
+\midrule
+\rows{tables/cost.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{for the group's answer, attention gains on images with one clean copy and mostly
+loses on images with all three clean; \mean{} loses in every cell with blank and noise copies.}
+The group's test accuracy, hearing arm $-$ \self{} in points, mean of five trial seeds, on the
+images with exactly one, two or three clean copies.}
+\label{tab:bycopies}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{\mean{} $-$ \self} & \multicolumn{3}{c}{attention $-$ \self} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+copies & one clean & two clean & three clean & one clean & two clean & three clean \\
+\midrule
+\rows{tables/group_by_clean.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{How the channel was used.} No arm is told which copies are damaged. Under \mean{} and attention the gate nevertheless opens
+further for receivers with a damaged copy (0.37 to 0.85) than for receivers with a clean one
+(0.12 to 0.65) (Table~\ref{tab:gate}). Under attention, a receiver with a damaged copy puts 0.41
+to 0.61 of its weight on one clean other expert and 0.16 to 0.27 on one damaged other expert,
+where even weights would be 0.33 (Table~\ref{tab:weights}). These numbers describe the trained
+channel. They do not test what in a damaged copy's stream the gate and the weights respond to.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{under hearing the gate opens further for receivers with a damaged copy than for
+receivers with a clean one.} Gate opening: the mean of the gate $g_{i,p}$ over positions; 0 keeps
+the receiver's own stream (its value before training) and 1 replaces it. On joint\_val, mean of
+five trial seeds.}
+\label{tab:gate}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{\self} & \multicolumn{2}{c}{\mean} & \multicolumn{2}{c}{attention} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+receiver's copy & damaged & clean & damaged & clean & damaged & clean \\
+\midrule
+\rows{tables/gate.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{a receiver with a damaged copy puts 0.41 to 0.61 of its attention on one clean
+other expert, against 0.16 to 0.27 on one damaged other.} The mean of the attention weight
+$w_{ij,p}$ over positions, for a receiver with a damaged copy, on one sender of each kind; even
+weights would be 0.33 each. On joint\_val, mean of five trial seeds.}
+\label{tab:weights}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+copies & on one clean other & on one damaged other & on itself \\
+\midrule
+\rows{tables/weights.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{\tldr{reading every run at its last five epochs instead of by the rule changes no
+conclusion.} The rule picks each run's epochs by the group's joint\_val accuracy, but accuracy
+with a clean sender is per expert and rises all through training; of the 90 runs in the damaged conditions,
+28 are read at epochs other than the last five. Differences in accuracy with a clean sender, in
+points:
+mean / lowest trial seed (a lowest trial seed above zero means ahead on all five). ``Rule'': as
+in Tables~\ref{tab:hearing} and~\ref{tab:choosing}.
+``6--10'': the median over epochs 6 to 10 for every run; this second reading was not fixed
+before the runs.}
+\label{tab:epochs}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{\mean{} $-$ \self} & \multicolumn{2}{c}{attention $-$ \self} & \multicolumn{2}{c}{attention $-$ \mean} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+copies & rule & 6--10 & rule & 6--10 & rule & 6--10 \\
+\midrule
+\rows{tables/epochs.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the direction of every expectation held; two sizes were wrong.} Expectations
+written before the runs, and what was measured (test, mean of five trial seeds; the numbers are
+those of Tables~\ref{tab:hearing} to~\ref{tab:group} and~\ref{tab:cost}). The second expectation
+came from an earlier measurement of ours on clean images, the \emph{hand-over}: replace a frozen
+expert's whole stream after block 4 by another expert's translated stream, with no channel and
+no training. The expert then scored 34.4\% (ViT) and 21.8\% (ResNet).}
+\label{tab:expectations}
+\begin{tabular}{@{}p{0.36\linewidth}p{0.38\linewidth}p{0.18\linewidth}@{}}
+\toprule
+expected & measured & held? \\
+\midrule
+\self{} on blank and noise copies: about 1\% & 1.0\% & yes \\
+Hearing on blank and noise copies with a clean sender: near the hand-over, 34.4\% (ViT) and
+21.8\% (ResNet) & \mean{} 10.8--15.3\% (ViT), 9.3--10.3\% (ResNet); attention 20.8--23.8\%,
+20.1--23.4\% & too high, except attention on the ResNet \\
+Attention close to \mean{} on blank copies, ahead on noise copies & ahead on both: $+5.5$,
+$+10.9$ on blank; $+13.0$, $+13.1$ on noise & wrong on blank \\
+Noisy images: \self{} above chance, size of the gaps unknown & \self{} 31.4\%, 28.8\%; hearing
+$+7.1$ to $+12.1$ & yes \\
+Hearing costs a clean copy little & $-0.2$ to $-1.0$ with blank and noise copies; $+0.2$ to
+$+1.1$ with noisy images & yes \\
+Clean condition: arms within about $\pm0.3$ points & $-0.1$ to $+0.3$ & yes \\
+The group's answer: hearing ahead by much less than per expert, possibly not at all & $-0.9$ to
+$+0.4$ (blank, noise); $+0.9$ to $+1.9$ (noisy images) & yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

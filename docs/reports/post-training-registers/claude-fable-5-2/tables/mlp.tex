@@ -1,0 +1,15 @@
+\multicolumn{7}{@{}l}{\emph{3e-4, 10 epochs}} \\
+\quad registers, an MLP per expert & ${-}0.01$ (2) & $+0.04$ (3) & $+0.01$ (2) & $+0.05$ (3) & $+0.02$ (3) & 13 / 16 \\
+\quad registers, one shared MLP & $+0.02$ (4) & $+0.03$ (3) & $+0.04$ (4) & ${-}0.00$ (1) & ${-}0.00$ (2) & 9 / 14 \\
+\quad every position, an MLP per expert & $+0.00$ (3) & $+0.31$ (5) & $+0.42$ (5) & $+1.39$ (5) & ${-}0.30$ (1) & 6 / 7 \\
+\quad every position, one shared MLP & ${-}0.06$ (3) & $+0.05$ (2) & $+0.28$ (5) & $+0.79$ (5) & ${-}0.25$ (1) & 6 / 6 \\
+\quad \emph{registers, one linear map} & ${-}0.05$ (1) & $+0.08$ (4) & ${-}0.02$ (2) & $+0.03$ (3) & ${-}0.00$ (2) & 12 / 12 \\
+\quad \emph{every position, one linear map} & ${-}0.00$ (2) & $+0.28$ (5) & $+0.14$ (5) & $+0.53$ (5) & ${-}0.42$ (0) & 4 / 4 \\
+\addlinespace
+\multicolumn{7}{@{}l}{\emph{3e-5, 100 epochs}} \\
+\quad registers, an MLP per expert & $+0.15$ (5) & $+0.03$ (4) & $+0.02$ (4) & $+0.05$ (4) & $+0.01$ (1) & 30 / 29 \\
+\quad registers, one shared MLP & $+0.08$ (4) & $+0.12$ (5) & ${-}0.00$ (3) & ${-}0.01$ (3) & ${-}0.05$ (2) & 20 / 21 \\
+\quad every position, an MLP per expert & $+0.37$ (5) & $+0.46$ (5) & $+0.58$ (5) & $+1.45$ (5) & ${-}0.52$ (0) & 8 / 9 \\
+\quad every position, one shared MLP & $+0.23$ (5) & $+0.28$ (5) & $+0.30$ (5) & $+0.86$ (5) & ${-}0.39$ (0) & 7 / 8 \\
+\quad \emph{registers, one linear map} & $+0.04$ (4) & $+0.01$ (2) & $+0.04$ (4) & $+0.06$ (4) & ${-}0.00$ (2) & 11 / 11 \\
+\quad \emph{every position, one linear map} & $+0.20$ (5) & $+0.06$ (3) & $+0.25$ (5) & $+0.56$ (5) & ${-}0.13$ (2) & 3 / 3 \\

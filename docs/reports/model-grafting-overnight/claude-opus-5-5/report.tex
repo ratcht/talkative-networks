@@ -1,0 +1,445 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+
+\title{What holds model grafting back?\\[0.4ex]
+\large An overnight exploratory queue on the v4 testbed}
+\author{Prepared by Claude (agent report)}
+\date{28 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+In \emph{model grafting} one frozen expert, the \emph{anchor}, sees the image and gives the
+answer; the other frozen experts, the \emph{obligates}, take part only through a trained
+channel. A \emph{stitch} maps the anchor's internal stream into each obligate, the obligates run
+some of their own blocks, and what they produce is added back into the anchor's stream. Each
+graft is compared with its \emph{bypass}, the same channel with the obligates' blocks left out.
+A pilot had found the graft no better than its bypass anywhere. An overnight queue of 552 runs
+(CIFAR-100, a 12-block ResNet and a 12-block ViT, three groups of experts per setting) asked why.
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item With stitches that start from random weights, as in the pilot, the obligates receive
+nothing usable: run from their stitched streams through their own heads, they score about 1\%
+(chance) against 18--61\% on their own images.
+\item With such stitches no kind of expert group and no regulariser opened a gap of more than
+about half a point, even where the obligates know far more than the anchor.
+\item Stitches fitted by least squares to hand each obligate its own stream, which needs the
+obligates to see the training images once before training, let the graft beat its bypass on
+every trial seed in groups with mild class skew: by 0.26 to 1.34 points at most positions, and
+by 3.8 in a single setting, the ResNet reading at the embedding and writing at block~12, where it is 3.5 points
+above the anchor alone (bagging: 9.6).
+\item With experts trained on disjoint classes, even exact stitches gave nothing.
+\end{enumerate}
+The lever to iterate on is the fitted stitch, starting with where to write when reading at the
+embedding. Each setting has three trial seeds.
+\end{abstract}
+
+\section{The question}\label{sec:question}
+
+The project studies \emph{experts}, networks trained separately and then frozen, joined by a
+trained \emph{channel}. In a communicating ensemble every expert sees the image and the answer
+is \emph{bagging}'s, the average of the experts' predicted probabilities. Each expert's
+knowledge then reaches the answer without any communication, and in earlier studies a
+control whose channel heard only itself did as well as communicating. Model grafting removes
+that route: the obligates never see the image and their answers are never read, so they can
+change the answer only through the channel. Each \emph{trial seed} trains a fresh group of
+experts, and every arm of a trial seed uses the same group, so arms are compared trial seed by
+trial seed; a \emph{position} is the pair of points where the channel reads the anchor and
+writes back, written read $\to$ write (Section~\ref{sec:graft}).
+
+A pilot on 27 November trained the channel at 21 pairs of read and write points and compared
+each graft with its \emph{bypass}, the same channel with the obligates' blocks left out. At none
+did the graft beat its bypass consistently across trial seeds, and the random-start stitches were
+suspected. This report covers the overnight queue that followed. It asked five questions, labelled Q1--Q5 below (Q6 adds trial
+seeds for reference); Table~\ref{tab:blocks} lists what each ran:
+\begin{enumerate}
+\item Is there a kind of expert group in which the obligates help? (Sections 5.1, 5.2)
+\item Do the stitches hand the obligates anything their blocks can use? (Section 5.2)
+\item Does a stitch fitted to the obligates' own streams change the answer? (Sections 5.3, 5.4)
+\item Does regularising the channel open a gap? (Section 5.5)
+\item Do more obligates help, and how precise are the reference numbers? (Section 5.6)
+\end{enumerate}
+
+\section{The graft}\label{sec:graft}
+
+\paragraph{Notation.} A group has $M$ experts ($M = 3$ unless stated). Expert~0 is the anchor;
+the obligates are $j = 1, \dots, M-1$. Every expert keeps one \emph{residual stream}:
+$x^{(i)}_0$ is expert $i$'s embedding of the image, each block $\ell = 1, \dots, 12$ adds its
+output to it, and the head reads $x^{(i)}_{12}$. The stream has $C$ channels at each of $P$
+\emph{cells}: the $16\times16$ grid cells of the ResNet ($C = 64$), or the 65 tokens of the ViT
+(64 image patches and a class token, $C = 96$). A \emph{point} is a depth in the stream:
+\emph{embed} or \emph{block~$k$}. The read point is $a$ and the write point $d > a$.
+
+\paragraph{The pass} (Figure~\ref{fig:graft}). The anchor runs the image as usual; write
+$u = x^{(0)}_a$ and $z = x^{(0)}_d$. A stitch $S_j$, one affine map from $C$ to $C$ channels
+applied at every cell, turns $u$ into obligate $j$'s stream at the read point, and the obligate
+runs its own blocks $a{+}1$ to $d$ from there, giving $r_j = x^{(j)}_d$; its embedding, earlier
+and later blocks and head never run. The return projects each $r_j$ and lets every cell of $z$
+attend over every cell of every obligate (\emph{attention}), or takes the average of the same
+cell across obligates (\emph{mean}), and adds the result $\Delta$ to $z$; the anchor continues
+from $z + \Delta$ to its answer. The return's last map starts at zero, so before training the
+graft answers exactly as the anchor alone. The \emph{bypass} is the same channel with the
+obligates' blocks left out, $r_j = S_j(u)$; it has exactly the graft's weights, so
+graft $-$ bypass is what running the obligates' blocks adds. Only the channel trains, on the
+cross-entropy of the anchor's answer.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/graft.pdf}
+\caption{The graft. Only the anchor sees the image. Stitches carry its stream $u$ into the
+obligates, which run their own blocks; the return turns their streams $r_j$ into $\Delta$,
+added to the anchor's stream $z$. The bypass (dashed) leaves the obligates' blocks out.}
+\label{fig:graft}
+\end{figure}
+
+\paragraph{How the stitch starts.} In the pilot, and in every run here except Q3's, the
+stitch starts from random weights and learns only through the anchor's loss. For the ResNet
+it is batch norm, a $1\times1$ convolution and batch norm; for the ViT a plain linear map, as in
+Bansal et al.\ (2021). Q3 \emph{fits} the stitch instead: once, before training, the anchor
+and each obligate run the images the channel trains on (the joint split, Section~\ref{sec:ran})
+up to the read point, and $S_j$ becomes the
+affine map that best turns the anchor's stream into obligate $j$'s own stream by least squares,
+over every image and cell. The fit needs a plain linear stitch, so Q3 uses one for both
+families, with a random-start plain stitch as the ResNet's reference. A fitted stitch is then
+either trained on with the rest of the channel (\emph{fitted, trained}) or kept fixed
+(\emph{fitted, frozen}). This is the one place the obligates see images; during training and
+evaluation they still receive only the stitched anchor stream.
+
+\section{What ran}\label{sec:ran}
+
+\paragraph{Data and experts.} CIFAR-100's training set is split per class into an expert split
+(25,000 images) that trains the experts, a \emph{joint split} (20,000) that trains the channel,
+and a \emph{joint\_val split} (5,000) that picks the epochs each run is read at; the 10,000 test
+images are used only for the reported numbers. The ResNet is an isotropic pre-activation ResNet
+of width 64, trained for 100 epochs; the ViT is a pre-norm ViT of width 96 with $4\times4$
+patches, trained for 200 epochs, each with its family's usual recipe.
+
+\paragraph{Kinds of group.} Each \emph{trial seed} trains a fresh pool of experts, which is the
+group; its first expert is the anchor, the same in every arm of that trial seed, so arms are
+compared trial seed by trial seed. The experts of a group differ in one of these ways:
+\begin{itemize}
+\item \emph{seed only}: the same training data, different initialisation and batch order;
+\item \emph{class skew} $\alpha$: each expert sees the classes in its own proportions, drawn from
+a Dirichlet distribution with concentration $\alpha$ over the 100 classes; $\alpha = 1$ (the
+pilot's) gives each expert favourite and neglected classes, $\alpha = 0.1$ makes them strongly
+specialised;
+\item \emph{disjoint classes}: each expert trains only on its own third of the classes (34, 33
+and 33) and never sees another class;
+\item \emph{groups of five}: class skew $\alpha = 1$ with five experts, so four obligates.
+\end{itemize}
+
+\paragraph{Training the channel.} Adam at a constant learning rate of $10^{-3}$, batch 128,
+10 epochs over the joint split, unless Q4 says otherwise. Because the rate is constant and
+the seeds are shared, a run that repeats a pilot setting gives the pilot's number exactly.
+
+\paragraph{The queue} (Table~\ref{tab:blocks}). 552 runs in all and 38 new expert pools ran on two GPUs
+between 23:42 and 03:27; none failed. Positions are written read $\to$ write.
+
+\begin{table}[ht]
+\caption{The overnight queue. Every line runs both families on trial seeds 0--2, except Q6.
+``Graft'' is the attention return.}
+\label{tab:blocks}
+\centering\small
+\begin{tabular}{@{}l>{\raggedright}p{5.0cm}>{\raggedright}p{6.0cm}r@{}}
+\toprule
+ & question & what varies & runs \\
+\midrule
+Q1 & a kind of group where obligates help? & seed only, $\alpha = 1$, $\alpha = 0.1$, disjoint; positions block~4 $\to$ 8, embed $\to$ 4, embed $\to$ 12; graft, graft (mean), bypass & 216 \\
+Q2 & do stitches hand over anything usable? & a measurement added to every run (Section~\ref{sec:measure}) & -- \\
+Q3 & does a fitted stitch change the answer? & random, fitted (trained), fitted (frozen); graft, bypass; $\alpha = 1$ and disjoint; the three positions & 180 \\
+Q4 & does regularising open a gap? & crop and flip of the joint images, weight decay, dropout, all three; graft, bypass; block~4 $\to$ 8, $\alpha = 1$ and disjoint & 96 \\
+Q5 & do more obligates help? & groups of five; graft, graft (mean), bypass; block~4 $\to$ 8 & 18 \\
+Q6 & how precise are the reference numbers? & trial seeds 3--9 at $\alpha = 1$, block~4 $\to$ 8; graft, graft (mean), bypass & 42 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What we measure}\label{sec:measure}
+
+\paragraph{What is optimised.} Only the cross-entropy of the anchor's answer on joint-split
+batches, with gradients reaching the channel alone. Everything below is measured, not optimised.
+
+\paragraph{A run's accuracy.} Every run is evaluated before training and after each epoch. By
+the testbed's rule, fixed before these runs, it is reduced to one number: with $t^\star$ the epoch
+of highest joint\_val accuracy and $\mathcal{T}$ the five epochs centred on it (shifted inward
+near either end),
+\[
+A = \operatorname*{median}_{t \in \mathcal{T}} \mathrm{acc}_{\text{test}}(t).
+\]
+$A_0$, the test accuracy before training, is the \emph{anchor alone}. Arms are compared within a
+trial seed, in points of test accuracy: \emph{graft $-$ alone} is $A_{\text{graft}} - A_0$, and
+\emph{graft $-$ bypass} is $A_{\text{graft}} - A_{\text{bypass}}$, then averaged over trial seeds
+(mean $\pm$ standard deviation). With three trial seeds, a setting in which graft and bypass are
+truly equal still puts all three differences above 0 one time in eight
+($\tfrac12 \times \tfrac12 \times \tfrac12$).
+
+\paragraph{Stitched accuracy} (Q2). After each epoch, each obligate is also run from its
+stitched stream through its remaining blocks and its own head, and its answers are scored on
+joint\_val:
+\[
+\text{stitched accuracy}_j = \operatorname*{mean}_n \big[\arg\max \mathrm{head}_j\big(x^{(j)}_{12}\big)_n = y_n\big],
+\]
+with $x^{(j)}_{12}$ computed from $S_j(u)$ at the read point, and averaged over the obligates.
+It uses no gradient and never enters the graft's answer. Read it against the obligate's own
+accuracy on joint\_val (shown image directly): near it, the stitch hands over a stream the
+obligate's blocks can use; near 1\%, chance on 100 classes, it hands over nothing. We report it
+before training and at the epochs $\mathcal{T}$ a run is read at.
+
+\paragraph{The fit's share explained.} For a fitted stitch, $R^2 = 1 - \text{SSE}/\text{SST}$:
+the share of the variance of obligate $j$'s own stream at the read point, pooled over images,
+cells and channels, that the fitted map reproduces from the anchor's stream.
+
+\paragraph{What the obligates know.} Computed once per group with nothing trained, all on test:
+each expert's own accuracy, bagging's, and the share of images on which the anchor is wrong
+while at least one obligate is right. Both of the last two let the obligates see the image,
+which a graft never does: they measure what the obligates know, not what a graft can reach.
+
+\section{Results}\label{sec:results}
+
+\subsection{The obligates know more as the experts specialise}
+
+Table~\ref{tab:known}. Bagging's gain over the anchor alone grows from about 5 points for
+experts that differ only by seed to 28 (ResNet) and 16 (ViT) for disjoint classes, and the
+share of images the anchor gets wrong but an obligate gets right grows from 15\% to 47\% and 36\%.
+The specialised groups have weak anchors: 18--25\%, since each expert knows only part of the
+classes well.
+
+\begin{table}[ht]
+\caption{What the obligates know, on test, in \%: the anchor and the obligates (oblig.) alone,
+each shown the image; bagging minus the anchor; and the share of images on which the anchor is
+wrong while an obligate is right (wrong/right). Means over trial seeds 0--2 (0--9 for $\alpha = 1$).}
+\label{tab:known}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{ResNet} & \multicolumn{4}{c}{ViT} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+kind of group & anchor & oblig. & bagging & wrong/right & anchor & oblig. & bagging & wrong/right \\
+\midrule
+\rows{tables/known.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Random-start stitches hand the obligates nothing}
+
+Table~\ref{tab:random} holds Q1's runs, in which the ResNet's random-start stitch has batch
+norms; Q3's ResNet reference runs use a plain random-start stitch (Table~\ref{tab:fitted}). In
+both, stitched accuracy at the epochs a run is read at is 0.9--2.1\% in every kind of group,
+family and position, against the obligates' own 18--61\% on joint\_val. Graft $-$ bypass stays between
+$-0.18$ and $+0.54$ points, including the disjoint groups where the obligates know most, against
+up to $+3.8$ with fitted stitches (Section~\ref{sec:fitted}).
+
+\begin{table}[ht]
+\caption{Random-start stitches (Q1), test accuracy points: graft $-$ bypass (mean $\pm$
+standard deviation over trial seeds 0--2) and stitched accuracy at the epochs read, in \% of
+joint\_val. In brackets under each kind: the obligates' own accuracy on joint\_val, the split stitched
+accuracy is measured on (Table~\ref{tab:known} gives it on test), ResNet then ViT.}
+\label{tab:random}
+\centering\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{ResNet} & \multicolumn{2}{c}{ViT} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+kind of group & position & graft $-$ bypass & stitched & graft $-$ bypass & stitched \\
+\midrule
+\rows{tables/random.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fitted stitches let the obligates help when the classes overlap}\label{sec:fitted}
+
+Table~\ref{tab:fitted} and Figure~\ref{fig:gap}, groups with class skew $\alpha = 1$. These
+stitches are fitted with the obligates' own streams on the training images (Section~\ref{sec:graft}).
+\begin{itemize}
+\item \textbf{At the embedding the fit is exact.} Each expert's embedding is a linear function of
+the same pixels (a $3\times3$ convolution for the ResNet, a linear patch map for the ViT), and the
+fit explains all of the obligate's stream ($R^2 = 1.00$). Stitched
+accuracy is then the obligates' own: 52.4\% for the ResNet and 40.7\% for the ViT. At block~4 the
+fit explains 56\% (ResNet) and 82\% (ViT), and stitched accuracy is 28\% and 27\%.
+\item \textbf{The graft then beats its bypass on every trial seed, but by much only once.} At
+every position and in both families, all twelve fitted settings are above 0 on all three trial
+seeds, where a single setting with no true gap would do so one time in eight; it is $+0.26$ to
+$+1.34$ points except in a single setting: the ResNet reading at the embedding and writing
+at block~12, where the obligates run all twelve of their blocks, with a frozen fitted stitch
+gives $+3.78 \pm 0.71$ points over the bypass and $+3.51 \pm 0.51$ over the anchor alone, against
+$-0.05$ with a random start. With the same exact fit, writing at block~4 gives only $+0.39$. For
+the ViT, embed $\to$ block~4 and embed $\to$ block~12 give $+1.34$ and $+1.28$. At block~4 $\to$
+block~8 the gaps are $+0.46$ (ResNet) and $+0.29$ to $+0.99$ (ViT).
+\item \textbf{Training the fitted stitch moves it away from the obligates.} Stitched accuracy
+falls during training when the stitch trains on (for example from 40.7\% to 30.5\%, ViT embed
+$\to$ block~4) and stays put when it is frozen. The frozen stitch gives the larger gap in four of
+the six position-and-family settings; the trained one does at block~4 $\to$ block~8 in both
+families.
+\end{itemize}
+
+\begin{table}[ht]
+\caption{Where the stitch starts (Q3), groups with class skew $\alpha = 1$, trial seeds
+0--2. $R^2$: share of the obligate's stream the fit explains. Stitched accuracy in \% of
+joint\_val, before training and at the epochs read. Gains in test-accuracy points, mean $\pm$
+standard deviation; last column: trial seeds with the graft above its bypass. The ViT's random
+rows are Q1's runs; the ResNet's use a plain random-start stitch.}
+\label{tab:fitted}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lllrrrlll@{}}
+\toprule
+ & & & & \multicolumn{2}{c}{stitched accuracy} & & & \\
+\cmidrule(lr){5-6}
+ & position & stitch & $R^2$ & before & read & graft $-$ alone & graft $-$ bypass & seeds $> 0$ \\
+\midrule
+\rows{tables/fitted_alpha1.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/gap.pdf}
+\caption{Graft $-$ bypass in test-accuracy points, groups with class skew $\alpha = 1$, by
+position and by how the stitch starts. Bars: mean over trial seeds 0--2; dots: each trial
+seed. The numbers are Table~\ref{tab:fitted}'s.}
+\label{fig:gap}
+\end{figure}
+
+\subsection{With disjoint classes even exact stitches do not help}
+
+Table~\ref{tab:disjoint}. In groups with disjoint classes the fit is as exact at the embedding,
+and stitched accuracy again equals the obligates' own (23.6\% for the ResNet, 17.7\% for the ViT,
+each obligate knowing a third of the classes). Yet graft $-$ bypass stays between $-0.12$ and
+$+0.33$ points, a tenth of the largest gap with $\alpha = 1$, and the ResNet's graft ends 0.5 to
+2.3 points below the anchor alone. Its bypass falls as far (graft $-$ bypass is near 0), so the
+loss comes from training a channel on a weak anchor, not from the obligates.
+
+\paragraph{Hypothesis (not tested).} The obligates' answers reach the anchor's stream, but the
+anchor's frozen later blocks and head were never trained to name the two thirds of the classes
+the anchor never saw, so they cannot turn the obligates' knowledge into those answers.
+
+\begin{table}[ht]
+\caption{As Table~\ref{tab:fitted}, for groups with disjoint classes.}
+\label{tab:disjoint}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lllrrrlll@{}}
+\toprule
+ & & & & \multicolumn{2}{c}{stitched accuracy} & & & \\
+\cmidrule(lr){5-6}
+ & position & stitch & $R^2$ & before & read & graft $-$ alone & graft $-$ bypass & seeds $> 0$ \\
+\midrule
+\rows{tables/fitted_disjoint.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{With random-start stitches, regularising does not open a gap}
+
+Table~\ref{tab:regularise}. With random-start stitches at block~4 $\to$ block~8, cropping and
+flipping the joint images, weight decay 0.1 (AdamW), dropout 0.2 on each obligate's stream after the return's
+projection, or all three, leave graft $-$ bypass between $-0.19$ and $+0.20$ points.
+
+\begin{table}[ht]
+\caption{Graft $-$ bypass in test-accuracy points with each regulariser (Q4; ``none'' is
+Q1's run), random-start stitches, block~4 $\to$ block~8, mean $\pm$ standard deviation over
+trial seeds 0--2.}
+\label{tab:regularise}
+\centering\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+ & \multicolumn{2}{c}{class skew $\alpha = 1$} & \multicolumn{2}{c}{disjoint classes} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+regulariser & ResNet & ViT & ResNet & ViT \\
+\midrule
+\rows{tables/regularise.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{More obligates, and the reference numbers}
+
+Table~\ref{tab:reference}, random-start stitches at block~4 $\to$ block~8. Four obligates
+instead of two move graft $-$ bypass by less than its spread over three trial seeds. Over ten
+trial seeds (Q1's 0--2 and Q6's 3--9) the ResNet graft is below its bypass by
+$0.19 \pm 0.24$ points (above it on one trial seed of ten) and the ViT graft above it by
+$0.14 \pm 0.29$ (six of ten). The bypass alone gains $+0.44$ (ResNet) and $+1.03$ (ViT) over the
+anchor: a trained channel improves the anchor without the obligates.
+
+\begin{table}[ht]
+\caption{Random-start stitches at block~4 $\to$ block~8, test-accuracy points, mean $\pm$
+standard deviation over trial seeds: gains over the anchor alone for the graft, the graft with
+the mean return and the bypass; graft $-$ bypass and the trial seeds with it above 0. Ten trial
+seeds: Q1's trial seeds 0--2 and Q6's 3--9; groups of five: Q5.}
+\label{tab:reference}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrlllll@{}}
+\toprule
+ & groups & seeds & graft $-$ alone & mean $-$ alone & bypass $-$ alone & graft $-$ bypass & above 0 \\
+\midrule
+\rows{tables/reference.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What this does and does not show}\label{sec:limits}
+
+\begin{itemize}
+\item \textbf{Three trial seeds} per setting outside Q6. The fitted-stitch gaps at $\alpha = 1$
+are above 0 on every trial seed; differences of a few tenths of a point elsewhere are within the
+spread.
+\item \textbf{The fit departs from the design.} The obligates see the 20,000 joint images once,
+before training, to give the fit its targets. No test image reaches an obligate, and at test time
+they receive only the stitched anchor stream, so the gains are measured under the graft's rule;
+but what the obligates contribute now rests on a stitch fitted with their own streams, which a
+graft that never shows them an image could not build.
+\item \textbf{The regularisers met only random-start stitches}, which hand the obligates nothing;
+whether they help a fitted graft is untested.
+\item \textbf{For scale}, the best fitted graft gains 3.5 points over the anchor alone (ResNet)
+and 2.7 (ViT), where bagging gains 9.6 and 6.1; bagging lets the obligates see the image, so it is
+a measure of what they know, not a bound a graft can reach.
+\item \textbf{Untested}: fitted stitches with strong class skew ($\alpha = 0.1$) or experts that
+differ only by seed; read points other than the embedding and block~4 with fitted stitches;
+richer stitches where a single affine map explains only part of the stream (56\% at block~4 for
+the ResNet).
+\end{itemize}
+
+\section{Next steps}\label{sec:next}
+
+Proposals; nothing has been run. The lead lever is the fitted stitch: it is the only change
+that opened a gap, the gap depends on where the graft writes, and reading at the embedding is
+where the fit is exact.
+\begin{enumerate}
+\item \textbf{Make the fitted, frozen stitch the starting point and place it.} Read at the
+embedding and write at every block, both families, $\alpha = 1$, with more trial seeds for the
+best positions. This answers first whether the ResNet's $+3.8$ at block~12 is a peak or the end
+of a trend.
+\item \textbf{Close the distance to bagging.} With the obligates now handing back usable streams,
+revisit the return (mean against attention, heads, width) and the regularisers, which had nothing
+to act on with random stitches.
+\item \textbf{Test the disjoint-classes hypothesis.} Run fitted stitches with class skew
+$\alpha = 0.1$, where the anchor has seen every class a little: a gap there and none with
+disjoint classes would point at the anchor's later blocks and head.
+\item \textbf{Deeper reads.} Where one affine map falls short (block~4 and later), try a stitch
+with more capacity, fitted the same way.
+\end{enumerate}
+
+\paragraph{Sources.} Bansal, Nakkiran and Barak 2021, \emph{Revisiting Model Stitching to Compare
+Neural Representations}: the stitches and scoring a stitch through the receiver's head.
+Csiszárik et al.\ 2021, \emph{Similarity and Matching of Neural Network Representations}: fitting a
+stitch by least squares. Bansal et al.\ 2024, \emph{LLM Augmented LLMs} (CALM): the attention
+return.
+
+\end{document}

@@ -1,0 +1,355 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=1pt,topsep=3pt,parsep=0pt}
+\setlength{\emergencystretch}{3em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+
+\title{Communicative Ensembles: Meeting Notes\\[0.4ex]
+\large What the recent communication experiments found}
+\date{30 November 2026}
+
+\begin{document}
+% Title block set by hand: no author line.
+\begin{center}
+{\LARGE Communicative Ensembles: Meeting Notes\par}
+\vskip 0.6ex
+{\large What the recent communication experiments found\par}
+\vskip 1.2em
+{\large 30 November 2026\par}
+\end{center}
+\vskip 0.5em
+
+\section*{TL;DR}
+\begin{itemize}
+\item \textbf{Nothing we tried convincingly outcompeted \texttt{self}}: the same group with each
+  expert hearing only itself (Section~\ref{sec:setting}). This held on CIFAR-100 and with experts
+  from different digit datasets, in groups of three experts.
+\item \textbf{Frozen experts} (Section~\ref{sec:frozen}). Every way we tried to let them hear each
+  other ended between $-0.5$ and $+0.2$ test points of \texttt{self}. That covers how messages are
+  translated, mixed and written, and where in the network they are exchanged.
+\item \textbf{Experts trained together from scratch} (Section~\ref{sec:together}). Hearing each
+  other didn't beat \texttt{self}:
+  \begin{itemize}
+  \item on the ResNet it lost, by 3.0 and 2.3 points, on every trial seed;
+  \item on the ViT it gained nothing ($-0.5$ and $-0.6$, within the spread).
+  \end{itemize}
+  Dropout, smaller experts and a group term in the loss didn't bring any ResNet design up to
+  \texttt{self}. The best ResNet group was an ordinary deep ensemble.
+\item \textbf{Experts from different digit datasets} (Section~\ref{sec:digits}). No mixer that
+  hears the others beat \texttt{self}: 1 of 96 comparisons was clearly above it and 6 clearly
+  below. The channel beat bagging and the best gate by wide margins, but stayed 2 to 11 points
+  below one network trained on the same images.
+\item \textbf{The one exception is small and unconfirmed.} On the ViT, all four arms that hear
+  with dropout came out ahead of \texttt{self} on average ($+0.4$ to $+1.1$). Three pass a screen set
+  before the runs, so they are worth confirming on 15 trial seeds; none is confirmed yet.
+\item \textbf{Model grafting beat its bypass but fell far short of bagging}
+  (Section~\ref{sec:grafting}). Stitches fitted by least squares beat the bypass by up to 3.8
+  points, yet every graft stayed 3 to 9 points below bagging, on every trial seed.
+\end{itemize}
+
+\section{Setting}\label{sec:setting}
+\begin{itemize}
+\item \textbf{Experts.} CIFAR-100. Two families, each with its usual recipe:
+  \begin{itemize}
+  \item a ResNet with 12 blocks of width 64 (0.9M weights);
+  \item a ViT with 12 blocks of width 96 (1.4M weights).
+  \end{itemize}
+  Each keeps one \emph{residual stream}, a tensor of the same shape after every block, which is
+  where experts hear each other.
+\item \textbf{Groups.} Three experts answer together by averaging their probabilities. A
+  \emph{trial seed} fixes one group and every random draw of a run. Arms are compared trial seed
+  by trial seed, five trial seeds per arm.
+\item \textbf{\texttt{self}}, the comparison every result below rests on. It has exactly the same
+  trained parts as a design, but each expert hears only its own stream. So \emph{design $-$
+  \texttt{self}} is what hearing the others adds.
+\item \textbf{Numbers} are test accuracy, in points, averaged over trial seeds. joint\_val, 5,000
+  held-out images, only picks the epochs each run is read at. The \emph{spread} is the standard
+  deviation over trial seeds of a paired difference such as design $-$ \texttt{self}.
+\end{itemize}
+
+\section{Frozen experts: hearing never beat \texttt{self}}\label{sec:frozen}
+Experts trained apart and then frozen; only the channel between them trains, on 20,000 images no
+expert saw. Each expert's stream is read after one block. A learned linear map, the
+\emph{translation}, turns it into each other expert's own stream format. Each expert then
+\emph{mixes} what it receives, for example a plain average, and a learned \emph{write} adds the
+result to its own stream after a later block. 460 training runs.
+\begin{itemize}
+\item \textbf{The best any design did against \texttt{self} was $+0.2$ points}
+  (Table~\ref{tab:frozen}), with a spread of up to 0.4.
+\item \textbf{Examples that didn't beat \texttt{self}:}
+  \begin{itemize}
+  \item letting each expert choose whom to hear (attention) instead of a plain average: $-0.35$
+    to $+0.08$ against the average;
+  \item fitting the translations to the receiver's stream first, or keeping them fixed;
+  \item three other kinds of write;
+  \item exchanging at ten different pairs of blocks.
+  \end{itemize}
+\item \textbf{Some designs lost clearly.} On the ViT, letting a position hear every position of
+  the others, directly or through a few summary tokens, lost 0.35 to 0.53 points, on 0 or 1 of 5
+  trial seeds above \texttt{self}.
+\item \textbf{\texttt{self} itself is a strong bar.} Training each expert's add-on on those 20,000
+  images beat plain averaging (\emph{bagging}) by 1.0 to 2.6 points on the ViT and up to 1.2 on the
+  ResNet, with no communication at all.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{no frozen-expert design beat \texttt{self} by more than $+0.2$ points; mixing across
+positions lost on the ViT.} Design $-$ \texttt{self}, test points, the range over the designs of
+each kind (each the mean over 5 trial seeds).}
+\label{tab:frozen}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{7.8cm}rr@{}}
+\toprule
+what we varied & ViT & ResNet \\
+\midrule
+how the translations start (random, fitted, fitted and fixed), and plain average or attention & $-0.24$ to $+0.11$ & $-0.06$ to $+0.18$ \\
+the kind of write (three others) & $+0.04$ to $+0.20$ & $-0.08$ to $+0.05$ \\
+each sender pooled into 1, 4 or 16 summary tokens & $-0.53$ to $-0.39$ & $+0.08$ to $+0.13$ \\
+attention over every position of every expert & $-0.35$ & $+0.10$ \\
+which blocks are read and written (ten pairs) & $-0.02$ to $+0.19$ & $-0.04$ to $+0.09$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Experts trained together from scratch: hearing didn't beat \texttt{self}}\label{sec:together}
+\textbf{Why.} Frozen experts trained apart don't share a basis for their streams, which might be
+why hearing didn't help. Here three experts start from random weights and train together, so
+their streams grow up with the channel.
+
+\textbf{Design}, in brief:
+\begin{itemize}
+\item Each family trains with its own recipe, on 45,000 images.
+\item After block 4 and block 8, each expert adds to its stream a learned map of what it hears:
+  \begin{itemize}
+  \item the average of all three streams (\texttt{mean});
+  \item or only its own (\texttt{self}).
+  \end{itemize}
+\item Each expert is trained on its own answer, so \texttt{self} is an ordinary independent
+  ensemble with the same add-on weights.
+\item \textbf{Levers we added against over-fitting}, since experts trained together tend to fit
+  their training images together:
+  \begin{itemize}
+  \item \emph{message dropout}: each other expert's stream dropped with probability 0.3 per image;
+  \item \emph{expert dropout}: an expert absent from an image with probability 1/3;
+  \item \emph{small experts}: three equal one full expert in size;
+  \item \emph{half loss}: half of each expert's loss on the group's averaged answer, for small
+    ResNets only.
+  \end{itemize}
+\item \textbf{References:}
+  \begin{itemize}
+  \item a \emph{deep ensemble}, three experts trained apart in the usual way;
+  \item one \emph{wide expert} with three experts' weights, to see whether a group beats one
+    network of its size.
+  \end{itemize}
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{on the ResNet, \texttt{self} and the deep ensemble beat every group that hears; on the
+ViT, the groups are within about one point.} Test accuracy, \%, mean over 5 trial seeds.
+Dropout arms hear with \texttt{mean}. Dashes: not run.}
+\label{tab:accuracy}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \texttt{self} & \texttt{mean} & \shortstack[r]{message\\dropout} & \shortstack[r]{expert\\dropout} & \shortstack[r]{deep\\ensemble} & \shortstack[r]{one wide\\expert} \\
+\midrule
+ResNet, full & \textbf{73.4} & 70.4 & 72.2 & 71.7 & \textbf{74.1} & 71.9 \\
+ResNet, small & \textbf{69.4} & 67.2 & 68.1 & 66.8 & \textbf{69.8} & -- \\
+ViT, full & 59.3 & 58.8 & \textbf{59.9} & \textbf{60.0} & 58.8 & 55.0 \\
+ViT, small & 58.0 & 57.5 & \textbf{59.1} & 58.8 & 57.8 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{hearing lost to its twin in every ResNet setting and without dropout on the ViT;
+only the ViT with dropout came out ahead.} Arm $-$ its twin, test points, mean over 5 trial
+seeds; in brackets, on how many trial seeds the arm was ahead of its twin. Each arm's twin is
+\texttt{self} with the same dropout or loss. Dashes: not run.}
+\label{tab:twin}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & ResNet full & ResNet small & ViT full & ViT small \\
+\midrule
+\texttt{mean} & $-3.0$ (0/5) & $-2.3$ (0/5) & $-0.5$ (1/5) & $-0.6$ (0/5) \\
+\texttt{mean}, message dropout & $-1.2$ (0/5) & $-1.3$ (0/5) & $+0.6$ (4/5) & $+1.1$ (5/5) \\
+\texttt{mean}, expert dropout & $-0.8$ (0/5) & $-0.6$ (0/5) & $+0.7$ (5/5) & $+0.4$ (3/5) \\
+\texttt{mean}, half loss & -- & $-1.4$ (0/5) & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{The ResNet: nothing reached \texttt{self}.} Hearing lost on every trial seed,
+  whichever lever was added. The best ResNet groups had no exchange: \texttt{self} and the deep
+  ensemble.
+\item \textbf{The ViT: plain hearing gained nothing} ($-0.5$ and $-0.6$, within the spread).
+\item \textbf{The exception.} On the ViT, hearing with dropout came out ahead of \texttt{self}:
+  \begin{itemize}
+  \item $+0.6$ and $+1.1$ with message dropout;
+  \item $+0.7$ with expert dropout at full size.
+  \end{itemize}
+  These three of the four ViT dropout arms pass the screening rule fixed before the runs: ahead
+  on average on test and joint\_val, on at least 4 of 5 trial seeds, and not below the deep
+  ensemble. That makes them worth confirming on 15 trial seeds; they are not confirmed. The fourth,
+  expert dropout at small size, was ahead on only 3 of 5. Paired differences spread by up to 0.8
+  points over five trial seeds, and the ViT's deep ensemble is no better than \texttt{self}.
+\item \textbf{Smaller experts and the half loss didn't change the picture.}
+\item \textbf{Why hearing lost}, in one line: each expert became more accurate on its own, but the
+  experts came to give the same answer far more often. On the ResNet, averaging them then added
+  $+0.7$ points instead of $+4.8$.
+\end{itemize}
+
+\section{Experts from different digit datasets: hearing didn't beat \texttt{self}}\label{sec:digits}
+\textbf{What.}
+\begin{itemize}
+\item \textbf{Experts.} Three small CNNs, each trained on one dataset (MNIST, SVHN or USPS) and
+  frozen.
+\item \textbf{Channel.} Trained and tested for MNIST-M, which no expert saw. It trains on 8,700 or
+  1,200 images, either from MNIST-M (\emph{target}) or only from the experts' own datasets
+  (\emph{source}).
+\item \textbf{What varied:} the mixer (\texttt{self}, \texttt{mean} or attention); the channel's
+  width (taper 8, 4 or 2: 152k, 76k or 38k trained weights); the loss (on the group's averaged
+  answer, \emph{joint}, or on each expert's own, \emph{individual}); and whether the message goes
+  forward or backward through the network. 910 runs, 5 trial seeds.
+\item \textbf{References}, beside bagging: the best of six \emph{gates}, each a small network that
+  weights the three experts' answers per image (a soft mixture of experts); and a \emph{pooled
+  model}, one network trained on the experts' images and then on the channel's, at one expert's
+  size and at the size of the experts and channel together.
+\end{itemize}
+
+\begin{itemize}
+\item \textbf{No mixer that hears the others beat \texttt{self}} (Table~\ref{tab:digits-self}).
+  \begin{itemize}
+  \item Of 96 comparisons with \texttt{self} (2 mixers that hear, each in 48 combinations of
+    image source, image count, width, loss and direction), 1 was above beyond 2.78 standard errors,
+    the 95\% bound for 5 trial seeds, and 6 were below. The one above, $+0.6$, turned to $-1.9$ at
+    the next width down.
+  \item Neither fewer images nor a narrower channel put a mixer that hears ahead (though at width 2
+    the spread is too wide to rule out a lead of a point or two).
+  \item The channel picked as best on joint\_val used \texttt{self} in three of the four
+    settings.
+  \end{itemize}
+\item \textbf{The channel stayed well below a pooled model trained on the same images}
+  (Table~\ref{tab:digits-refs}): by 8 to 11 points with MNIST-M images, and 2 to 4 with source
+  images. All 144 channel arms were below the larger pooled model. Even the pooled model of one
+  expert's size beat three experts with a channel.
+\item \textbf{It did beat bagging and the gate by wide margins}: the best channel by 11 to 41
+  points over bagging and 5 to 29 over the best gate.
+\item \textbf{The individual loss beat the joint loss} by 0.7 to 2.7 points, for \texttt{self} as
+  much as for the mixers that hear.
+\item \textbf{Caveats:}
+  \begin{itemize}
+  \item in the target setting the channel was still improving at epoch 30: its joint\_val accuracy
+    was 0.5 to 0.8 points higher over its last five epochs than over the five before, while the
+    pooled models had levelled off;
+  \item the pooled model trains all its weights, while the channel trains only itself.
+  \end{itemize}
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{neither attention nor a plain average beat \texttt{self} in any setting.} Mixer
+$-$ \texttt{self} on MNIST-M test, points, at taper 8, averaged over loss and direction; mean over
+5 trial seeds, and in brackets the trial seeds on which the mixer was ahead.}
+\label{tab:digits-self}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+channel trains on & images & attention $-$ \texttt{self} & \texttt{mean} $-$ \texttt{self} \\
+\midrule
+MNIST-M (target) & 8,700 & $-1.2$ (0/5) & $-0.7$ (0/5) \\
+                 & 1,200 & $-0.4$ (2/5) & $-0.7$ (1/5) \\
+source datasets  & 8,700 & $-0.5$ (2/5) & $+0.0$ (1/5) \\
+                 & 1,200 & $-0.4$ (0/5) & $-0.1$ (2/5) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the channel beat bagging and the gate but stayed below one network trained on the
+same images.} The channel picked as best on joint\_val in each setting: its MNIST-M test accuracy,
+and its margin over each reference, points, mean over 5 trial seeds. Bagging scores 38.5.}
+\label{tab:digits-refs}
+\begin{tabular}{@{}llcrrrrr@{}}
+\toprule
+ & & & & \multicolumn{4}{c}{best channel minus} \\
+\cmidrule(l){5-8}
+channel trains on & images & mixer & accuracy & bagging & best gate & \shortstack[r]{pooled,\\one expert} & \shortstack[r]{pooled,\\large} \\
+\midrule
+MNIST-M (target) & 8,700 & \texttt{self} & 79.6 & $+41.1$ & $+28.7$ & $-8.2$ & $-10.0$ \\
+                 & 1,200 & \texttt{self} & 67.0 & $+28.4$ & $+17.8$ & $-9.3$ & $-11.2$ \\
+source datasets  & 8,700 & \texttt{self} & 52.7 & $+14.2$ & $+10.0$ & $-2.0$ & $-2.8$ \\
+                 & 1,200 & \texttt{mean} & 49.9 & $+11.4$ & $+5.1$ & $-2.7$ & $-3.8$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Model grafting}\label{sec:grafting}
+\textbf{What.} One expert, the \emph{anchor}, sees the image and answers. The other experts never
+see it: a map per position (a \emph{stitch}) hands them the anchor's stream. They run some of
+their own blocks, and what they produce is added back to the anchor's stream. The control is the
+\emph{bypass}: the same stitches and path, with their blocks skipped. \emph{Bagging}, by
+contrast, shows every expert the image and averages their answers. Experts frozen; 3 trial
+seeds per setting.
+\begin{itemize}
+\item \textbf{The graft beat its bypass but fell far short of bagging} (Table~\ref{tab:grafting}).
+  Every graft stayed 3.1 to 9.3 points below bagging, on every trial seed. The best graft, a
+  fitted stitch on the ResNet read at the embedding and written after block 12, gained $+3.5$ over
+  the anchor alone, where bagging gains $+9.2$.
+\item \textbf{Only fitted stitches beat the bypass consistently.} Stitches fitted by least squares
+  beat it on every trial seed in all 12 fitted settings, by up to $+3.8$. Stitches started from
+  random weights averaged $-0.17$ (ResNet) and $+0.03$ (ViT) over 21 pairs of read and write points,
+  and no kind of group or regulariser lifted them above about half a point.
+\item \textbf{Not when each expert knew only its own third of the classes}: even fitted stitches
+  gave $-0.1$ to $+0.3$ over the bypass.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{fitted stitches beat the bypass, but every graft stayed 3 to 9 points below
+bagging.} Test points, mean over 3 trial seeds, in groups where each expert saw the classes in its own
+skewed proportions. \emph{Random}: stitches
+started from random weights. \emph{Fitted}: fitted by least squares, then kept fixed. Bagging gains $+9.2$
+(ResNet) and $+5.8$ (ViT) over the anchor alone. Fitted stitches that went on training, instead
+of staying fixed, gave $+0.3$ to $+3.1$ over the bypass and stayed 3.3 to 9.3 points below bagging.}
+\label{tab:grafting}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{graft $-$ bypass} & \multicolumn{2}{c}{graft $-$ bagging} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+family & read $\to$ write & random & fitted & random & fitted \\
+\midrule
+ResNet & block 4 $\to$ block 8 & $+0.22$ & $+0.46$ & $-8.90$ & $-8.64$ \\
+       & embedding $\to$ block 4 & $+0.17$ & $+0.39$ & $-9.31$ & $-9.12$ \\
+       & embedding $\to$ block 12 & $-0.05$ & $+3.78$ & $-9.31$ & $-5.64$ \\
+\addlinespace
+ViT    & block 4 $\to$ block 8 & $+0.19$ & $+0.29$ & $-4.56$ & $-4.51$ \\
+       & embedding $\to$ block 4 & $+0.54$ & $+1.34$ & $-4.01$ & $-3.11$ \\
+       & embedding $\to$ block 12 & $+0.16$ & $+1.28$ & $-5.42$ & $-4.19$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{For discussion}\label{sec:discussion}
+\begin{itemize}
+\item \textbf{Communication has not outcompeted \texttt{self}}: not with frozen experts or with
+  experts trained together on CIFAR-100, and not with experts from different digit datasets.
+\item \textbf{The one open hint is the ViT with dropout.} Confirming it on 15 trial seeds would take
+  about 80 runs, roughly 11 hours on the lab.
+\item \textbf{Digit datasets:} the channel beat bagging and the gate, but not one network trained
+  on the same images.
+\item \textbf{Grafting:} fitted stitches beat the bypass, but every graft leaves most of
+  bagging's gain unclaimed.
+\end{itemize}
+
+\end{document}

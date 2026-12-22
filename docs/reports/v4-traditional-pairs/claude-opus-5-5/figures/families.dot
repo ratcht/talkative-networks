@@ -1,0 +1,13 @@
+digraph families {
+  rankdir=LR; nodesep=0.18; ranksep=0.28;
+  node [shape=box, style="rounded,filled", fillcolor="#f4f3ef", color="#52514e", fontname="Helvetica", fontsize=10];
+  edge [color="#52514e", arrowsize=0.6, fontname="Helvetica", fontsize=9, fontcolor="#52514e"];
+  subgraph cluster_r { label="ResNet"; fontname="Helvetica"; fontsize=10; color="#c8c7c2";
+    ri [label="image", shape=plaintext, style=""]; rs [label="stem"]; rb1 [label="block 1"]; rd [label="...", shape=plaintext, style=""];
+    rb12 [label="block 12"]; rh [label="head"];
+    ri -> rs; rs -> rb1 [label="w×16×16"]; rb1 -> rd [label="w×16×16"]; rd -> rb12 [label="w×16×16"]; rb12 -> rh [label="w×16×16"]; }
+  subgraph cluster_v { label="ViT"; fontname="Helvetica"; fontsize=10; color="#c8c7c2";
+    vi [label="image", shape=plaintext, style=""]; vs [label="patches +\nclass token"]; vb1 [label="block 1"]; vd [label="...", shape=plaintext, style=""];
+    vb12 [label="block 12"]; vh [label="head"];
+    vi -> vs; vs -> vb1 [label="65×d"]; vb1 -> vd [label="65×d"]; vd -> vb12 [label="65×d"]; vb12 -> vh [label="65×d"]; }
+}

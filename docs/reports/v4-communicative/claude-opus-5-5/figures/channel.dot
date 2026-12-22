@@ -1,0 +1,24 @@
+digraph channel {
+  rankdir=LR; nodesep=0.25; ranksep=0.35;
+  node [shape=box, style="rounded,filled", fillcolor="#f2f2f2", fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=10];
+  img [label="image", shape=plaintext, fillcolor=white];
+  s0 [label="expert 0\nembed ... block a"];
+  s1 [label="expert 1\nembed ... block a"];
+  s2 [label="expert 2\nembed ... block a"];
+  t0 [label="T 0→1", fillcolor="#dbe8f7"];
+  t1 [label="T 1→1", fillcolor="#dbe8f7"];
+  t2 [label="T 2→1", fillcolor="#dbe8f7"];
+  mix [label="mixer\n(each position)", fillcolor="#dbe8f7"];
+  dec [label="decoder\n(starts at 0)", fillcolor="#dbe8f7"];
+  own [label="expert 1\nblocks a+1 ... d"];
+  add [label="+", shape=circle, fillcolor=white, width=0.3];
+  rest [label="expert 1\nblocks after d, head"];
+  img -> s0; img -> s1; img -> s2;
+  s0 -> t0; s1 -> t1; s2 -> t2;
+  t0 -> mix; t1 -> mix; t2 -> mix;
+  mix -> dec -> add;
+  s1 -> own -> add;
+  own -> mix [style=dashed, label="query"];
+  add -> rest;
+}

@@ -1,0 +1,15 @@
+\multicolumn{7}{@{}l}{\emph{3e-4, 10 epochs}} \\
+\quad registers, an MLP per expert & ${-}0.08$ (2) & ${-}0.10$ (2) & $+0.04$ (5) & $+0.08$ (4) & 75.9 & 92.2 \\
+\quad registers, one shared MLP & ${-}0.16$ (2) & ${-}0.14$ (2) & ${-}0.04$ (0) & $+0.03$ (3) & 75.8 & 92.3 \\
+\quad every position, an MLP per expert & $+0.10$ (3) & $+0.11$ (4) & $+0.02$ (3) & $+0.03$ (3) & 77.1 & 90.6 \\
+\quad every position, one shared MLP & $+0.07$ (3) & $+0.01$ (1) & ${-}0.02$ (3) & ${-}0.07$ (2) & 76.4 & 91.2 \\
+\quad \emph{registers, one linear map} & ${-}0.12$ (2) & ${-}0.17$ (2) & --- & --- & 75.8 & 92.2 \\
+\quad \emph{every position, one linear map} & $+0.08$ (3) & $+0.08$ (2) & --- & --- & 76.4 & 91.1 \\
+\addlinespace
+\multicolumn{7}{@{}l}{\emph{3e-5, 100 epochs}} \\
+\quad registers, an MLP per expert & ${-}0.28$ (0) & ${-}0.13$ (0) & ${-}0.18$ (0) & ${-}0.06$ (1) & 80.5 & 94.8 \\
+\quad registers, one shared MLP & ${-}0.15$ (0) & ${-}0.07$ (1) & ${-}0.05$ (1) & ${-}0.00$ (1) & 80.3 & 94.9 \\
+\quad every position, an MLP per expert & ${-}0.45$ (0) & ${-}0.08$ (1) & ${-}0.22$ (1) & ${-}0.05$ (1) & 82.4 & 92.9 \\
+\quad every position, one shared MLP & ${-}0.35$ (0) & ${-}0.12$ (0) & ${-}0.12$ (0) & ${-}0.10$ (1) & 81.4 & 93.8 \\
+\quad \emph{registers, one linear map} & ${-}0.11$ (0) & ${-}0.07$ (0) & --- & --- & 80.3 & 94.9 \\
+\quad \emph{every position, one linear map} & ${-}0.23$ (0) & ${-}0.03$ (1) & --- & --- & 81.2 & 94.2 \\

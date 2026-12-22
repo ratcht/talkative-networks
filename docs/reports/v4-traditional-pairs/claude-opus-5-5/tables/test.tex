@@ -1,0 +1,18 @@
+\midrule
+\multicolumn{7}{@{}l}{\emph{ResNet, 100 epochs}} \\
+
+CIFAR-10 & $12\times64$ (0.89M) & 89.2 & 91.1 & 90.6 (longer) & $+$0.5 (0.1) & $+$0.4 \\
+CIFAR-100 & $12\times32$ (0.23M) & 56.3 & 62.0 & 60.4 (larger) & $+$1.6 (0.5) & $+$1.9 \\
+CIFAR-100 & $12\times64$ (0.90M) & 61.0 & 66.3 & 64.2 (larger) & $+$2.1 (0.4) & $+$2.0 \\
+Tiny ImageNet & $12\times32$ (0.23M) & 39.3 & 44.0 & 44.7 (larger) & $-$0.7 (0.3) & $-$0.2 \\
+Tiny ImageNet & $12\times64$ (0.91M) & 44.7 & 50.6 & 46.5 (larger) & $+$4.1 (0.3) & $+$4.1 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{ViT, 200 epochs}} \\
+
+CIFAR-10 & $12\times192$ (5.4M) & 77.9 & 80.2 & 78.0 (longer) & $+$2.2 (0.3) & $+$2.2 \\
+CIFAR-100 & $12\times96$ (1.4M) & 45.1 & 50.0 & 46.8 (larger) & $+$3.2 (0.7) & $+$3.8 \\
+CIFAR-100 & $12\times192$ (5.4M) & 46.8 & 51.3 & 47.5 (longer) & $+$3.7 (0.3) & $+$3.3 \\
+CIFAR-100 & $12\times192$ + mix (5.4M) & 56.7 & 59.8 & 63.8 (longer) & $-$4.0 (0.2) & $-$3.7 \\
+Tiny ImageNet & $12\times96$ (1.4M) & 28.5 & 34.2 & 29.4 (larger) & $+$4.8 (0.3) & $+$4.4 \\
+Tiny ImageNet & $12\times192$ (5.4M) & 30.4 & 35.0 & 31.2 (larger) & $+$3.8 (0.5) & $+$4.1 \\
+Tiny ImageNet & $12\times192$ + mix (5.4M) & 41.2 & 44.9 & 44.8 (longer) & $+$0.1 (0.2) & $-$0.4 \\

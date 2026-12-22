@@ -1,0 +1,22 @@
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & CNN & CNN & CNN & ViT & ViT & ViT \\
+ & CIFAR-10 & CIFAR-100 & Tiny ImageNet & CIFAR-10 & CIFAR-100 & Tiny ImageNet \\
+\midrule
+Blocks $\times$ width & $12\times28$ & $8\times36$ & $8\times20$ & $12\times28$ & $8\times36$ & $8\times20$ \\
+Parameters & 85k & 96k & 38k & 82k & 94k & 37k \\
+Forward exchanges possible & 5 & 3 & 3 & 5 & 3 & 3 \\
+Epochs to peak & 18 & 26 & 28 & 26 & 20 & 34 \\
+\addlinespace
+Expert at v3's budget (\%) & 58.8 & 29.4 & 16.5 & 56.7 & 26.8 & 16.1 \\
+Expert at peak (\%) & 58.8 & 30.5 & 17.9 & 57.1 & 26.8 & 17.7 \\
+Needs the model: over linear & 21.2 & 16.4 & 14.8 & 19.4 & 12.8 & 14.5 \\
+3$\times$ model at peak (\%) & 61.4 & 34.0 & 22.2 & 58.1 & 27.5 & 20.1 \\
+\textbf{Ensembling edge} & $\mathbf{+3.0}$ & $\mathbf{+1.9}$ & $\mathbf{-1.1}$ & $\mathbf{+4.4}$ & $\mathbf{+3.6}$ & $\mathbf{+0.6}$ \\
+Room to communicate (\%) & 13.4 & 12.1 & \fail{8.8} & 15.0 & 12.0 & \fail{9.5} \\
+\addlinespace
+Minutes for 45 experts & 3.3 & 3.7 & 6.6 & 9.8 & 5.6 & \fail{17.7} \\
+\midrule
+Outcome & \textbf{chosen} & passes & little room & \textbf{chosen} & passes & little room, too slow \\
+\bottomrule
+\end{tabular}

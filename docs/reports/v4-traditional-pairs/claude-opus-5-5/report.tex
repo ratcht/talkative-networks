@@ -1,0 +1,477 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\SRAW}{Some Right Avg Wrong}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+
+\title{Traditional residual-stream experts for the v4 testbed\\[0.4ex]
+\large An isotropic ResNet and a standard ViT, each trained with its usual recipe}
+\author{Prepared by Claude (agent report)}
+\date{27 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We pick a task and a traditional model for each family of v4 experts: a CNN now, and a
+ViT only after one more measurement.
+\textbf{CNN: CIFAR-100 with a 12-block ResNet of width 64}, trained for 100 epochs with the
+usual recipe. Bagging three experts beats the best single model of the same cost (three
+times wider, or trained three times longer) by 2.0 points on validation and 2.1 on test,
+over five groups. It meets every requirement, one narrowly: on 10.1\% of images some expert
+is right while bagging is wrong, against a 10\% threshold. Training 45 experts takes about
+23 minutes, more than the 10 minutes earlier candidates took.
+\textbf{ViT: no pick yet.} With crop and flip only, ViTs fit all their training images and
+reach 46\% on CIFAR-100, and neither a wider nor a longer-trained ViT beats one expert by
+more than 1.1 points. With mixup and cutmix, experts reach 56\%, but one ViT trained three times longer
+reaches 63\% and beats bagging by 3.7 points. The candidate is that ViT trained for longer,
+pending a test against one trained longer still.
+\textbf{Stream:} an expert's later blocks, given another expert's stream unchanged, are at
+chance. After a rotation fitted to each pair, the ViT loses at most 5.5 points; the ResNet
+loses 6--22 points after its blocks, and 4--28 after a general linear map.
+\end{abstract}
+
+\section{What changed, and what the testbed needs}\label{sec:need}
+
+The project studies \emph{experts}: networks trained separately, then frozen and joined by a
+trained \emph{channel} through which they exchange internal features. The reference
+without communication is \emph{bagging}, averaging the experts' predicted probabilities.
+v4 restricts experts to models with a \emph{uniform residual stream}: one tensor shape from
+the first block to the last, to which every block adds its output, so that the channel can
+read and write features without an encoder and decoder to translate them.
+
+The stream must be uniform within each family's experts. A CNN expert and a ViT expert
+need not share a shape. Earlier candidates did share one compact skeleton across both
+families: an $8\times8$ grid, matched parameter counts, and Adam at a constant learning rate
+with no augmentation. This report replaces that skeleton with each family's traditional
+form, trained the way one would pre-train members of an ensemble. It looks for one task and
+model for the CNN and one for the ViT; the two tasks may differ. A good pair needs:
+\begin{itemize}
+\item experts that \emph{need the model} (far above a linear classifier on pixels) but are
+\emph{not good alone}, so that an ensemble has errors to fix;
+\item enough images where the experts \emph{disagree usefully};
+\item bagging that \emph{helps}, and that \emph{beats a single model} given the same
+compute: one bigger model, or one expert trained longer;
+\item \emph{fast} training, because a study trains many experts;
+\item depth, and streams that experts can read from one another.
+\end{itemize}
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Data.} Each task's training set is split per class into an \emph{expert split}
+(50\%), a \emph{joint split} (40\%, kept for training a channel) and a \emph{validation
+split} (10\%), as in earlier v4 work. The test set is kept apart. Every model in this
+report trains on the expert split only: the scarcity is deliberate. The tasks are CIFAR-10
+(10 classes, $32\times32$ images, 25,000 expert images), CIFAR-100 (100 classes, 25,000) and
+Tiny ImageNet (200 classes, $64\times64$, 50,000).
+
+\paragraph{Experts.} Both families have 12 blocks around one stream (Figure~\ref{fig:families}).
+The \emph{ResNet} is an \emph{isotropic} pre-activation ResNet: every block has the same width
+and grid. A standard ResNet's downsampling stages change the stream's shape, so a uniform
+stream rules them out. The \emph{ViT} is the
+standard vision transformer. Table~\ref{tab:families} sets them side by side. Experts are
+named $L\times d$: $12\times64$ has 12 blocks of width 64.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/families.pdf}
+\caption{The two families. Each block reads and writes a stream of one shape: $w\times16\times16$
+for the ResNet of width $w$, and 65 tokens of width $d$ (64 patches and a class token) for the ViT.}
+\label{fig:families}
+\end{figure}
+
+\begin{table}[ht]
+\caption{The two families and their recipes. Rows above the line differ; rows below are shared.}
+\label{tab:families}
+\centering\small
+\begin{tabular}{@{}l>{\raggedright}p{5.8cm}>{\raggedright\arraybackslash}p{5.8cm}@{}}
+\toprule
+ & ResNet & ViT \\
+\midrule
+Block & $x \leftarrow x + c_2(\mathrm{ReLU}(\mathrm{BN}(c_1(\mathrm{ReLU}(\mathrm{BN}(x))))))$, with $c_1, c_2$ $3\times3$ convolutions & $x \leftarrow x + \mathrm{attn}(\mathrm{LN}(x))$, then $x \leftarrow x + \mathrm{MLP}(\mathrm{LN}(x))$; MLP $4\times$ wide, heads of width 32 \\
+Stem & CIFAR: $3\times3$ convolution, stride 2. Tiny ImageNet: $7\times7$ convolution, stride 2, BN, ReLU, $3\times3$ max-pool & $4\times4$ patches (8$\times$8 on Tiny ImageNet) embedded linearly, a class token, learned position embeddings \\
+Head & BN, ReLU, mean over the grid, linear & layer norm, class token, linear \\
+Optimiser & SGD, Nesterov momentum 0.9, learning rate 0.1, batch 128, weight decay $5\cdot10^{-4}$ & AdamW, learning rate $10^{-3}$, batch 256, weight decay 0.05 (none on norms, biases, positions, class token) \\
+Schedule & cosine to zero & 5\% linear warm-up, then cosine to zero \\
+Other & -- & label smoothing 0.1, gradient norm clipped at 1; one variant adds mixup and cutmix \\
+Epochs & 100 & 200 \\
+\midrule
+Augmentation & \multicolumn{2}{l}{random crop with zero padding of 1/8 of the side, horizontal flip} \\
+Sizes & \multicolumn{2}{l}{ResNet $12\times32$, $12\times64$; ViT $12\times96$, $12\times192$; larger models of width 56, 112, 160, 320} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Some choices are ours, not part of the traditional forms: 12 blocks for both families, the
+widths, ViT heads of width 32 (the ViT of width 192 has ViT-Tiny's width, but ViT-Tiny has
+three heads of width 64), and the ResNet's $16\times16$ grid, chosen for speed
+(Section~\ref{sec:results} checks a $32\times32$ grid). The variant with \emph{mixup and cutmix} follows
+the DeiT recipe: on half the batches it blends two images and their labels (mixup, mixing
+weight drawn from Beta(0.8, 0.8)), and on the other half it pastes a rectangle of one image into
+another and mixes the labels by area (cutmix, Beta(1, 1)).
+
+\paragraph{What each configuration trains.} For each task, family and size:
+\begin{itemize}
+\item three \emph{trial seeds}; a trial seed draws one fresh group of three experts (five trial seeds for
+the CIFAR-100 ResNet $12\times64$ and ViT $12\times192$);
+\item two \emph{larger models}: the same depth at the next width up, about three times the
+parameters (3.0$\times$ for the ResNets, 2.8$\times$ for the ViTs), trained for the same epochs;
+\item two \emph{longer} runs: one expert's architecture trained for three times the epochs (300
+for the ResNet, 600 for the ViT) on its own cosine schedule, which costs as much as a group of three (three of each for the
+five-seed configurations).
+\end{itemize}
+For the larger sizes we also trained one group at half the epochs, and the ResNet $12\times64$
+on CIFAR-100 on a full $32\times32$ grid, its stem keeping the image's resolution (two groups).
+
+\paragraph{What was fixed in advance.} A plan written before training fixed the families,
+recipes, sizes, runs and thresholds. Two additions came after the first ViT's training curve
+was seen, and before any model finished: the mixup/cutmix variant, because the plain ViT was
+fitting its training images, and two more trial seeds for the CIFAR-100 base sizes. The plan
+fixed no rule for choosing among passing configurations, so the choice in
+Section~\ref{sec:recommend} is a judgement.
+
+\paragraph{Training time} is the minutes to train 45 experts (15 trial seeds) on the lab
+machine, two RTX 6000 Ada GPUs running four models at once:
+$45 \times \text{epochs} \times \text{seconds per epoch} / 4$. Seconds per epoch were
+measured while each model shared its GPU with another. The night's last model, which shared
+its GPU for less of its run, trained 31\% faster than the same architecture had earlier. Read the minutes as $\pm30\%$.
+
+\section{What we measure}\label{sec:measure}
+
+\paragraph{Notation.} A group has $M=3$ experts. For an image $x$ with label $y$, expert $i$
+gives class probabilities $p_i(x)$ and answer $\hat y_i(x)=\arg\max_c p_{i,c}(x)$. Accuracies
+are percentages over a split's images, read on the validation split unless a caption says test.
+
+\paragraph{Expert accuracy} is the mean of $\Pr[\hat y_i(x)=y]$ over the experts of all
+groups. \emph{Training accuracy} is the same on 5,000 expert-split images, without augmentation.
+
+\paragraph{Bagging accuracy} scores the average of the experts' probabilities,
+\[
+  \hat y_{\text{bag}}(x)=\arg\max_c \frac1M\sum_{i=1}^M p_{i,c}(x),
+\]
+averaged over groups.
+\emph{Bagging gain} is bagging accuracy minus expert accuracy.
+
+\paragraph{\SRAW.} Take an image of a cat. One expert answers ``cat'' with probability 0.5;
+the other two answer ``dog'' with 0.6 and 0.7. One expert is right, but the average says
+``dog''. \SRAW{} is the share of such images: at least one expert, but not all, is right, and
+bagging is still wrong. With $\mathbb{1}[\cdot]$ equal to 1 when its condition holds,
+\[
+  \text{\SRAW} = \Pr\Big[\,1 \le \textstyle\sum_i \mathbb{1}[\hat y_i(x)=y] \le M-1
+  \ \text{and}\ \hat y_{\text{bag}}(x) \ne y\Big].
+\]
+These are the errors a channel could fix with information one expert already has.
+
+\paragraph{Agreement} is the share of expert pairs giving the same answer, averaged over
+images. High agreement means the experts are alike.
+
+\paragraph{Bagging minus the best single model.} With $a_{\text{larger}}$ and
+$a_{\text{longer}}$ the mean accuracies of the larger and longer runs,
+\[
+  \Delta = a_{\text{bag}} - \max(a_{\text{larger}},\, a_{\text{longer}}).
+\]
+A positive $\Delta$ means three experts beat spending the same parameters, or the same
+training compute, on one model. We report the mean over trial seeds. The spread in brackets
+is the larger of two standard deviations, that of bagging over trial seeds and that of the
+best single model over its seeds: a rough guide to noise, not a standard error of $\Delta$.
+
+\begin{table}[ht]
+\caption{Requirements and thresholds, read on validation. The thresholds are judgements made before the earlier v4 selection, kept so that the two selections compare.}
+\label{tab:rules}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Requirement & Measured as & Threshold \\
+\midrule
+Needs the model & expert minus a linear classifier on pixels & $\geq 10$ points \\
+Not good alone & expert accuracy & $\leq 75\%$ \\
+Disagrees usefully & \SRAW & $\geq 10\%$ \\
+Ensembling helps & bagging gain & $\geq 2$ points \\
+Beats a single model & $\Delta$ & $> 0$ \\
+Reliable & worst expert minus the linear classifier & $> 0$ \\
+Fast & training time for 45 experts & reported (earlier: 10 min.) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A linear classifier on pixels, trained on the expert split, reaches 37.7\% on CIFAR-10, 14.0\% on
+CIFAR-100 and 3.2\% on Tiny ImageNet. The worst single expert reaches 77.0\%, 44.0\% and
+28.4\%, so every configuration needs the model and is reliable; the tables omit both.
+The plan written before training made training time a reported quantity, not a pass/fail
+requirement; no configuration here would meet the earlier 10-minute limit.
+
+\section{Results on validation}\label{sec:results}
+
+\subsection{Do the experts leave room for an ensemble?}
+
+\begin{table}[ht]
+\caption{Experts and their groups, on validation. Train: training accuracy. Gain: bagging minus expert. Agree: agreement. ``+ mix'' marks the ViT with mixup and cutmix. \SRAW{} has its standard deviation over trial seeds in brackets.}
+\label{tab:room}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Task & Size (parameters) & Expert & Train & Bagging & Gain & \SRAW & Agree \\
+\rows{tables/room.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:room} answers three requirements: not good alone, disagrees usefully and ensembling helps.
+\begin{itemize}
+\item \textbf{CIFAR-10 is too easy for both families.} Experts reach 89.6\% (ResNet) and 77.6\% (ViT),
+above the 75\% limit, and only 3.8\% and 7.5\% of images are \SRAW.
+\item \textbf{On CIFAR-100 and Tiny ImageNet every configuration leaves room.} Experts reach
+29--61\%, bagging adds 3.3--5.9 points, and \SRAW{} is 8.4--11.0\%. Many configurations sit
+near the 10\% threshold, within one or two standard deviations of it, so 9.9\% against
+10.1\% is a tie, not a difference.
+\item \textbf{Every ViT fits its training images completely}, with or without mixup and cutmix. Only the
+ResNet $12\times64$ on CIFAR-10 and CIFAR-100 comes close (99.3\% on CIFAR-100); the others stay at 53.8--81.6\%.
+\end{itemize}
+
+\subsection{Does bagging beat one larger or longer-trained model?}
+
+\begin{table}[ht]
+\caption{Bagging against the best single model of the same cost, on validation. $\Delta$ is bagging minus the better of the larger and the longer run; the spread is in brackets. Minutes are for 45 experts; ``+ mix'' marks the ViT with mixup and cutmix. ``Meets all'': every requirement of Table~\ref{tab:rules} except training time.}
+\label{tab:single}
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llrrrrrc@{}}
+\toprule
+Task & Size (params) & Bagging & Larger & Longer & $\Delta$ & Minutes & Meets all \\
+\rows{tables/single.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:single} and Figure~\ref{fig:curves} answer it, and the two families differ.
+CIFAR-10 fails \emph{not good alone} and \emph{disagrees usefully} for both families (and
+\emph{ensembling helps} for the ResNet). The other failures are \emph{disagrees usefully}
+for ViTs at 8.4--9.97\% (Tiny ImageNet's $12\times96$, at 9.97\%, rounds to 10.0), and
+\emph{beats a single model} where $\Delta \le 0$.
+\begin{itemize}
+\item \textbf{ResNet: three configurations meet every requirement.} These are CIFAR-100 at
+$12\times32$ ($\Delta=+1.9$) and at $12\times64$ ($+2.0$), and Tiny ImageNet at $12\times64$ ($+4.1$).
+On Tiny ImageNet at $12\times32$ the larger model wins by 0.2 points.
+\item \textbf{Plain ViT: $\Delta$ is positive (+3.3 to +4.4), but the single models it beats are weak.}
+Neither the larger ViT nor the longer-trained ViT does much better than a single expert, and
+several do worse. On CIFAR-100 at $12\times192$ the expert reaches 46.1\%, the larger model
+45.5\% and the longer run 47.0\%. At $12\times96$ the longer run falls below the expert (43.7\%
+against 44.6\% on CIFAR-100, 26.2\% against 29.0\% on Tiny ImageNet). A positive $\Delta$ here
+says that extra width and epochs do not help this recipe. It does not say that ensembling
+beats spending the compute on one model trained well.
+\item \textbf{ViT with mixup and cutmix: one longer-trained ViT beats bagging.} Mixing lifts
+experts by about 10 points (56.2\% against 46.1\% on CIFAR-100, 41.7\% against 30.8\% on Tiny
+ImageNet). The ViT gains from a longer schedule: trained for 600 epochs it reaches
+63.2\%, 3.7 points above bagging three 200-epoch experts. On Tiny ImageNet the longer run and
+bagging tie ($\Delta=-0.4$).
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/curves.pdf}
+\caption{CIFAR-100 training curves, mean over models; validation solid, training dashed. Each run follows its own cosine schedule, so a 600-epoch run is not the 200-epoch run continued. The plain ViT's validation accuracy stops rising by epoch 50 while its training accuracy reaches 100\%; with mixup and cutmix a longer schedule keeps paying.}
+\label{fig:curves}
+\end{figure}
+
+\subsection{Shorter training and a full-resolution grid}
+
+\begin{table}[ht]
+\caption{Expert accuracy at half, the full and three times the training length, on validation, with minutes for 45 experts. Minutes at three times are estimated as three times the full length. Mixup/cutmix was not run at half length.}
+\label{tab:length}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{Expert accuracy} & \multicolumn{3}{c}{Minutes for 45 experts} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+Task & Model & half & full & three times & half & full & three times \\
+\midrule
+\rows{tables/length.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:length} shows where training time could be saved.
+\begin{itemize}
+\item \textbf{ResNet:} halving to 50 epochs costs 2.4 points on CIFAR-100 (58.5\% against
+60.9\%) and 0.3 on Tiny ImageNet, and halves the time. We did not train larger or longer
+models at 50 epochs, so $\Delta$ there is unmeasured.
+\item \textbf{Plain ViT:} half the epochs gives the same accuracy (45.9\% against 46.1\% on
+CIFAR-100), so its second 100 epochs add nothing on validation.
+\item \textbf{Full-resolution grid:} the ResNet $12\times64$ on a $32\times32$ grid reaches
+60.6\% against 60.9\% on the $16\times16$ grid (two groups), at three times the time (68 against 23
+minutes). The coarser grid made no measurable difference.
+\end{itemize}
+
+\section{Confirmation on test}\label{sec:test}
+
+\begin{table}[ht]
+\caption{The same comparison on the test split. ``Best single'' is the better of the larger and longer run on test. The last column repeats $\Delta$ on validation.}
+\label{tab:test}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Task & Size (params) & Expert & Bagging & Best single & $\Delta$ test & $\Delta$ val. \\
+\rows{tables/test.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+On test (Table~\ref{tab:test}), every $\Delta$ is within 0.6 points of its validation value.
+The only change of sign is Tiny ImageNet's mixup/cutmix ViT, from $-0.4$ to $+0.1$, a tie
+either way. The CIFAR-100 ResNet
+$12\times64$ leads by 2.1 points and the Tiny ImageNet one by 4.1. The CIFAR-100 mixup/cutmix
+ViT loses by 4.0.
+
+\section{Can experts share the stream without an encoder-decoder?}\label{sec:share}
+
+\paragraph{The test.} Take two experts $A$ and $B$ from the same group. Give $B$'s later
+blocks $A$'s stream after block $\ell$, and score $B$'s answers on validation. Each
+configuration gives nine such pairs (three per group, three groups). Three conditions are tested:
+\begin{itemize}
+\item \emph{raw}: $A$'s stream as it is;
+\item \emph{rotation}: $A$'s stream after an orthogonal map fitted to that pair;
+\item \emph{linear map}: after a least-squares linear map fitted to that pair.
+\end{itemize}
+Every grid position or token of 3,000 joint-split images is one sample. With $X$ and $Y$ the
+samples of $A$ and $B$, and $\mu_X$, $\mu_Y$ their means, the rotation is
+\[
+  R = UV^{\top}, \qquad U\Sigma V^{\top} = (X-\mu_X)^{\top}(Y-\mu_Y),
+\]
+the orthogonal $R$ that brings $(X-\mu_X)R$ closest to $Y-\mu_Y$. $B$ receives
+$(h_A-\mu_X)R+\mu_Y$. The linear map replaces $R$ by the least-squares solution
+$M=\arg\min_M \lVert (X-\mu_X)M-(Y-\mu_Y)\rVert^2$, which may also stretch and shear. For the ViT the class token has its own rotation, because the head
+reads only the class token. One rotation fitted to all 65 tokens loses 12--25 points more
+at block 11 (Table~\ref{tab:handover-all}, pooled columns).
+
+\begin{table}[ht]
+\caption{Handing one expert's stream to another, on validation: the receiver's own accuracy, its accuracy on the raw stream, and its accuracy after a rotation minus its own, by where the stream is handed over.}
+\label{tab:handover}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ & & & & \multicolumn{4}{c}{After a rotation, minus own} \\
+\cmidrule(l){5-8}
+Task & Experts & Own & Raw & embedding & block 1 & block 6 & block 11 \\
+\midrule
+\rows{tables/handover.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/handover.pdf}
+\caption{The receiver's accuracy after a rotation, minus its own (Table~\ref{tab:handover}); bars are standard deviations over the nine pairs. The wide bar at Tiny ImageNet's ResNet embedding comes from its stem, which ends in a ReLU and a max-pool. The raw stream, not drawn, leaves the receiver at chance (0.5--1.8\%).}
+\label{fig:handover}
+\end{figure}
+
+\paragraph{Results} (Table~\ref{tab:handover}, Figure~\ref{fig:handover}).
+\begin{itemize}
+\item \textbf{The raw stream is unusable for every model:} the receiver falls to 0.5--1.8\%, chance level.
+\item \textbf{After a rotation, the ViT loses at most 5.5 points} at any block tested: 4.8--5.5
+after block 6, the hardest point, and at most 3.1 elsewhere.
+\item \textbf{The ResNet loses much more:} 6.6 points after block 1, 22.2 after block 6 and 6.2
+after block 11 on CIFAR-100. On Tiny ImageNet its embedding comes after a ReLU and a max-pool,
+and a rotation there loses 29.8 points, while a linear map loses only 1.2.
+\end{itemize}
+At the embedding a linear map is exact by construction for the CIFAR stems and the patch
+embeddings, which are linear in the pixels, so that point says nothing about a shared format.
+These experts differ only by seed. Experts made different on purpose, such as by class skew,
+and experts that share the first part of their training were not tested here.
+
+\section{Recommendation}\label{sec:recommend}
+
+No choice rule was fixed in advance, so this is a judgement from Tables~\ref{tab:single}
+and~\ref{tab:test}.
+
+\begin{itemize}
+\item \textbf{CNN: CIFAR-100 with the ResNet $12\times64$ at 100 epochs.} It leads the best
+single model by 2.0 points on validation and 2.1 on test over five trial seeds, and costs about
+23 minutes per 45 experts. It meets every requirement, \emph{disagrees usefully} only narrowly
+(10.1\%, spread 0.7). Against the alternatives:
+  \begin{itemize}
+  \item Tiny ImageNet's $12\times64$ leads by twice as much (4.1) but takes about 54 minutes.
+  Prefer it if a clearer lead is worth more than the time.
+  \item The $12\times32$ on CIFAR-100 leads by about the same (1.9), a few minutes faster,
+  but its experts are 4.7 points weaker.
+  \item CIFAR-100 also hosts the ViT candidate below, so both families could share a task.
+  \end{itemize}
+  Against it: its stream is not readable across independently trained experts after a fitted map
+  (Section~\ref{sec:share}). If v4 must drop the encoder-decoder without a shared start, this
+  counts against the ResNet and for the ViT.
+\item \textbf{ViT: no pick yet; a decision for you.} Three options:
+  \begin{enumerate}[label=(\alph*)]
+  \item The candidate: the mixup/cutmix ViT $12\times192$ on CIFAR-100 at a longer length, such as
+  600 epochs, where a single one reaches 63.2\%. The one measurement needed is whether bagging
+  three beats one trained for 1,800 epochs. 45 experts would take about 6 hours ($\pm30\%$).
+  \item The plain ViT $12\times96$, which meets every threshold here at about 62 minutes.
+  But its experts fit their training images completely, and its lead rests on single models
+  that do not improve with more width or epochs.
+  \item Build v4 on the ResNet first, and add a ViT once option (a) is measured.
+  \end{enumerate}
+  My recommendation is (c). In option (b) the experts fit all their training images and the
+  comparison models are weak; in option (a) bagging's win is unmeasured. Until (a) is run, v4
+  studies cannot compare the two families.
+\item \textbf{The stream:} for independently trained experts the encoder-decoder cannot
+simply be dropped. For the ViT, a rotation fitted once per pair by SVD (no training, the class
+token mapped on its own) loses at most 5.5 points. For the ResNet, neither a rotation nor a
+linear map per pair is enough mid-depth (22 and 28 points lost after block 6). The ResNet
+would need a learned translation, or experts that share the first part of their training. For
+the earlier compact experts that shared start made the raw stream usable; it was not tested here.
+\end{itemize}
+
+\section{Limits}\label{sec:limits}
+
+\begin{itemize}
+\item Three trial seeds per configuration (five for the two CIFAR-100 base sizes); two seeds
+for each larger and longer model (three for those two). Differences under about one point are within the spread.
+\item Experts differ only by seed. Class-skewed experts, which the testbed also studies,
+were not trained.
+\item Training times were measured with GPUs shared between jobs; read them as $\pm30\%$.
+\item The ViT recipe omits RandAugment, stochastic depth and repeated augmentation, which
+small-data ViTs often use. The mixup/cutmix variant was added after the first training
+curve was seen.
+\item The thresholds were carried over from the earlier selection, not re-derived. The
+recommended ResNet's \SRAW{} (10.1\%) sits on its threshold.
+\item Larger and longer models use the experts' recipe without tuning of their own.
+\item One data split, and no channel was trained: \SRAW{} counts errors a channel could fix,
+not errors it will fix.
+\end{itemize}
+
+\appendix
+\section{Every hand-over result}\label{app:handover}
+
+\begin{table}[ht]
+\caption{Receiver's validation accuracy for every condition: mean over nine pairs, standard deviation in brackets. For the ViT, ``pooled'' fits one map to all 65 tokens; ``class token apart'' fits the class token on its own (used in the main text).}
+\label{tab:handover-all}
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ & & & & \multicolumn{2}{c}{Pooled} & \multicolumn{2}{c}{Class token apart} \\
+\cmidrule(lr){5-6}\cmidrule(l){7-8}
+Experts & After & Own & Raw & rotation & linear & rotation & linear \\
+\midrule
+\rows{tables/handover_all.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

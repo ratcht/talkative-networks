@@ -1,0 +1,983 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\self}{\texttt{self}}
+\newcommand{\mean}{\texttt{mean}}
+
+\title{Different views: when each expert gets its own view of an image,\\ does hearing the others help the expert, and the group?\\[0.4ex]
+\large The v4 different-views experiment (ResNet and ViT on CIFAR-100),\\ and next steps towards an ensemble that uses communication}
+\author{Prepared by Claude (agent report)}
+\date{10 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three frozen networks (\emph{experts}) of one family each get their own copy of every CIFAR-100
+image. A small trained channel lets each expert replace part of its internal stream by what it
+hears. Three versions of the channel (\emph{arms}) are compared: the expert hears only itself
+(\self, the control), the average of the three experts (\mean), or a learned choice among them
+(attention). The copies differ by augmentation, in four conditions: each expert its own shift and flip of the whole image;
+half the copies cropped to a quarter of the image; the same crops resized to full size; every
+copy cropped. There are 120 runs: two families, four conditions, three arms, and five trial
+seeds (five different groups of experts). On test, in accuracy points:
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item \textbf{A shift and a flip of the whole image, drawn separately for each expert, change
+  nothing measurable.} Both hearing arms are within 0.2 points of \self, for one expert and for
+  the group.
+\item \textbf{An expert holding a crop gains 10.6 to 18.6 points from hearing when another
+  expert holds the whole image,} on every trial seed, against a \self{} that itself reaches
+  14.8 to 22.9\%. One exception: \mean{} on the ResNet with resized crops ($+3.0$).
+\item \textbf{The group's averaged answer gains far less there: $-0.9$ to $+2.6$ points.}
+\item \textbf{With every copy cropped the group gains more:} $+3.6$ (\mean) and $+6.2$
+  (attention) on the ViT and $+2.3$ under attention on the ResNet, each on all five trial
+  seeds; under \mean{} the ResNet group loses 1.5. The group is then still 10.8 (ViT) and 25.8
+  (ResNet) points below the same experts given whole images.
+\item \textbf{Attention is ahead of \mean{} wherever a copy is cropped,} on all five trial
+  seeds in all six cells, by 2.7 to 12.9 points.
+\item \textbf{Control:} with the other experts' streams taken from another image, an expert
+  with a cropped copy falls 6.5 to 19.0 points below \self.
+\end{enumerate}
+\textbf{For the goal of an ensemble that uses communication} (Section~\ref{sec:next}): in this
+and our earlier experiments, hearing added to a group's answer only where some expert was short
+of part of the image, and no group on reduced inputs matched the same experts on whole images.
+Two readings are open: hearing helps when experts hold \emph{different parts} of the input, or
+whenever they are \emph{weak alone}. I recommend, in this order: a 20-minute check with the
+same frozen experts that separates the two (every expert given the same crop); then experts
+trained together with the image split among them, tested against one whole-image expert, which
+sees as many patches as the whole group; and, alongside, a confirmation on 15 trial seeds of
+the one whole-image design that has beaten its control.
+\textbf{Main caveats:} every arm ran at one setting, on five trial seeds. The shift and flip is
+the one augmentation tried that leaves the image whole, and the experts were trained with it.
+The experts were never trained on crops (alone they get 8.6 to 12.2\% on one), so the sizes say
+what a small channel does for experts used outside their training, not what experts trained for
+parts would do.
+\end{abstract}
+
+\section{The question}\label{sec:question}
+
+Our v4 experiments join frozen experts through a trained channel in their residual streams. As
+long as every expert was given the same image, hearing the others never beat the same channel
+with each expert hearing only itself. The previous experiment therefore gave the experts unequal
+inputs: each expert's copy of an image was damaged with probability 1/2 (blanked, replaced by
+noise, or covered in noise). An expert with a damaged copy then gained from hearing, by 7 to 12
+points where its own copy still showed the image. The group's answer barely moved.
+
+Damage is an artificial way to make inputs differ. This experiment makes them differ the way
+views of an image usually differ, by augmentation, and asks three things:
+\begin{enumerate}[itemsep=0pt]
+\item Does each expert gain from hearing, against the control that hears only itself?
+\item Does the group's answer gain?
+\item Does choosing whom to hear (attention) beat hearing everyone (\mean)?
+\end{enumerate}
+Section~\ref{sec:next} then asks what the answers mean for building an ensemble in which
+communication raises the group's accuracy, and proposes next steps.
+
+\section{Setup}\label{sec:setup}
+
+\paragraph{Terms.}
+\begin{itemize}
+\item An \emph{expert} is one frozen network; a \emph{group} is three experts of one family. The
+  \emph{group's answer} is the average of the three experts' class probabilities.
+\item \emph{Bagging} is that average with no channel at all: the frozen experts, each answering
+  alone.
+\item A \emph{trial seed} fixes one group and every random draw of its run. Every arm of a trial
+  seed uses the same experts and the same copies, so arms are compared trial seed by trial seed.
+\item A \emph{copy} is one expert's own version of an image; every expert gets one of each
+  image. A copy is \emph{whole} or \emph{cropped}. For an expert with a cropped copy, a
+  \emph{whole sender} is another expert whose copy of the same image is whole.
+\item A \emph{condition} is how the copies are made (Table~\ref{tab:conditions}). An \emph{arm}
+  is what a receiving expert hears (Table~\ref{tab:arms}).
+\item \emph{Before training} is the group before the channel has trained at all: the channel
+  writes nothing and each expert answers alone from its copy. It is the first point of every
+  curve, and the group's answer there is bagging.
+\end{itemize}
+
+\paragraph{Data.} CIFAR-100. The 50,000 training images are split per class into three parts:
+25,000 that trained the experts, 20,000 that train the channel (the \emph{joint} split), and
+5,000 used only to pick the epochs each run is read at (\emph{joint\_val}). The 10,000 test
+images are only read.
+
+\paragraph{Experts.} Two families, each with one residual stream of the same shape after every
+block, trained beforehand on whole images with their usual recipes (a random shift and flip
+included) and frozen. They are the experts of the previous experiment.
+\begin{itemize}
+\item \textbf{ResNet:} 12 pre-activation blocks of width 64 on a $16\times16$ grid: 256
+  positions of 64 channels.
+\item \textbf{ViT:} 12 blocks of width 96 on $4\times4$ patches: 64 patch positions and a class
+  token. The head reads the class token.
+\end{itemize}
+The three experts of a group were each trained on the same 25,000 images with the classes in
+their own proportions (drawn from a Dirichlet distribution with concentration 1), so each is
+stronger on some classes.
+
+\paragraph{Conditions.} Table~\ref{tab:conditions} lists the four, and Figure~\ref{fig:examples}
+shows one test image under each. A crop is a $16\times16$ window, a quarter of the image. Its
+top-left corner is drawn uniformly from a grid of 4 pixels (25 places), so a window is made of
+whole ViT patches. Each expert's window is drawn independently, and a copy keeps the same window
+in the three crop conditions. Training copies are drawn afresh for every batch; the copies of
+joint\_val and test are drawn once per trial seed and kept. No arm is told which copies are
+cropped.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{in the first three conditions at least one expert usually holds the whole
+image; in the last, the three experts together hold about half of it.} The
+four conditions. \emph{Together they hold}: how much of the image the three copies cover between
+them. The 52\% is the average over all $25^3$ ways of placing three windows.}
+\label{tab:conditions}
+\begin{tabular}{@{}L{0.17\linewidth}L{0.47\linewidth}L{0.28\linewidth}@{}}
+\toprule
+condition & each expert's copy & together they hold \\
+\midrule
+own shift and flip & the whole image, shifted by up to 4 pixels and flipped with probability
+  1/2, drawn separately for each expert. It is the augmentation the experts were trained with &
+  the whole image, three times \\
+\addlinespace
+some cropped & with probability 1/2 a crop: the window stays where it was and the rest of the
+  image is black. Otherwise the whole image & the whole image for 7 images in 8 (at least one
+  copy is whole) \\
+\addlinespace
+some cropped and resized & the same copies and windows, each window resized to $32\times32$
+  (bilinear), as the usual random-resized-crop augmentation does & the same \\
+\addlinespace
+all cropped & every copy is a crop in place, each expert its own window & 52\% of the image on
+  average \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.56\linewidth]{figures/examples.pdf}
+\caption{\tldr{a cropped copy keeps a quarter of the image; resizing it also changes where
+things are and how large.} The three experts' copies of one test image (a seal; trial seed 0)
+in each condition, made by the experiment's own code. Under ``some cropped'' expert 1 holds the
+whole image and is a whole sender for experts 2 and 3.}
+\label{fig:examples}
+\end{figure}
+
+\paragraph{The channel, in words.} Appendix~\ref{sec:channel} gives the equations and a diagram;
+it is the channel of the previous experiment, unchanged. Each expert runs its first two blocks
+on its own copy. What it hears from an expert is that expert's stream after block 2, passed
+through a fixed affine map (a \emph{translation}) fitted once on whole images, because experts
+trained apart do not share a basis for their streams. A \emph{mixer} combines what the receiver
+hears, position by position; the arms differ only in the mixer (Table~\ref{tab:arms}). After
+block 4, a \emph{gated write} replaces a share $g$ of the receiver's own stream by a trained map
+of what it received, at each position: with $g = 0$ the expert runs as if alone, with $g = 1$ it
+continues from what it received. The gate starts exactly closed, so every run starts as the
+frozen experts answering alone. Only the mixer and the write train.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the three arms differ only in what the receiver hears; \self{} and \mean{} train
+exactly the same weights.} Trained weights are for the group of three; each expert alone has
+896,164 (ResNet) or 1,363,012 (ViT) weights, all frozen.}
+\label{tab:arms}
+\begin{tabular}{@{}lL{0.27\linewidth}rrL{0.31\linewidth}@{}}
+\toprule
+ & & \multicolumn{2}{c}{trained weights} & \\
+\cmidrule(lr){3-4}
+arm & the receiver hears & ResNet & ViT & what the arm rules out \\
+\midrule
+\self & its own stream only & 12,867 & 57,030 & that the trained write alone copes with a
+  cropped copy \\
+\addlinespace
+\mean & the average of the three experts' streams, its own included & 12,867 & 57,030 & that
+  hearing is enough and choosing adds nothing \\
+\addlinespace
+attention & a weighted average with learned weights, its own stream included & 25,347 & 75,654
+  & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Toy example, one test image of a truck under ``some cropped'': expert 2's copy is whole, expert
+1's shows the cab and expert 3's the rear wheels. Under \self, each answers from what it has.
+Under \mean, experts 1 and 3 each hear a third of expert 2, and expert 2 hears itself diluted by
+two crops. Under attention, experts 1 and 3 can pick expert 2, and expert 2 can keep to itself.
+
+\paragraph{What is optimised.} Each expert is trained on its own answer after hearing, by
+cross-entropy averaged over the three experts, on the joint split's training copies: 10 epochs
+of Adam at $10^{-3}$, batches of 128 (the equation is in Appendix~\ref{sec:channel}). The
+group's answer is never trained on. Everything in Section~\ref{sec:measures} is only measured.
+
+\section{What is measured, and the rule}\label{sec:measures}
+
+Every measure is computed after every epoch. Accuracies are on test unless a caption says
+otherwise.
+
+\paragraph{One expert's accuracy.} The share of an expert's copies on which that expert's own
+answer, after hearing, is right. It is one expert's answer, not the group's. Which copies are
+counted was fixed before the runs, by where hearing can help:
+\begin{itemize}
+\item \emph{Accuracy over all copies} (own shift and flip; all cropped): every copy is of one
+  kind, so all of an expert's copies are counted.
+\item \emph{Accuracy with a whole sender} (some cropped; some cropped and resized; marked
+  $\dagger$ in the tables): only an expert's cropped copies that have a whole sender. With
+  $c_{n,i} = 1$ if expert $i$'s copy of image $n$ is cropped, $\hat y_{n,i}$ expert $i$'s answer
+  and $y_n$ the label,
+  \begin{gather*}
+  \text{accuracy with a whole sender} = \frac{\big|\{(n,i) \in S : \hat y_{n,i} = y_n\}\big|}{|S|},
+  \\
+  S = \Big\{(n,i) : c_{n,i} = 1,\ \textstyle\sum_{j \ne i} (1 - c_{n,j}) \ge 1 \Big\}.
+  \end{gather*}
+  In the truck example, experts 1 and 3 on that image are in $S$ and expert 2 is not. $S$ holds
+  on average 3 in 4 of an expert's cropped copies and is the same set for every arm of a trial
+  seed.
+\end{itemize}
+Reference points: 1\% is chance; before training it is the frozen expert alone on such a copy; a
+frozen expert on a whole image gets 41.6\% (ViT) and 53.0\% (ResNet)
+(Table~\ref{tab:frozen}). Unlike a blank copy in the previous experiment, a crop still shows
+part of the image, so \self{} can learn to use it: \self{} is a competitor in every condition
+here.
+
+\paragraph{The group's answer.} Accuracy of the averaged probabilities over all test images,
+whatever their copies. It is the measure an ensemble is judged by. Three reference points:
+\begin{itemize}
+\item \emph{Bagging on the same copies:} the group before training.
+\item \emph{Bagging over the whole copies only} (the two ``some cropped'' conditions): the frozen
+  experts' average with every expert that holds a crop left out, and all three kept when none is
+  whole. It uses the knowledge of which copies are cropped, which no arm has, so it is a
+  reference and not a method.
+\item \emph{The same experts on whole images, without hearing:} the \self{} group of the
+  shift-and-flip condition.
+\end{itemize}
+
+\paragraph{The other measures.}
+\begin{itemize}
+\item \emph{Shuffled senders:} one more pass over the same copies, in which each expert hears
+  its own stream for its own image but the other two experts' streams for the \emph{next} image
+  of the evaluation batch (batches hold 2,000 images in the test set's order, so the next image
+  is almost always of another class). If an expert's gain comes from what the others hold about
+  this image, the gain disappears.
+\item \emph{Agreement:} the share of pairs of experts that give the same answer to an image,
+  after hearing.
+\end{itemize}
+
+\paragraph{The rule, fixed before any run.} Each run is boiled down to one number per measure:
+take the trained epoch with the highest joint\_val accuracy of the group's answer, the five
+epochs around it, and the measure's median over those five. Arms are compared trial seed by
+trial seed. On one
+expert's accuracy, an arm counts as \emph{separated} from \self{} if it
+is ahead on all five trial seeds and by at least 5 points on average. For attention against
+\mean{} the bar is to be ahead on all five. The 5 points were set against our earlier
+frozen-expert experiments, where the differences between arms were a few tenths of a point. No
+bar was fixed for the group's answer; it is reported with the number of trial seeds ahead.
+
+\section{Results}\label{sec:results}
+
+\subsection{What the frozen experts do alone}
+
+A frozen expert loses 0.3 to 0.4 points when its image is shifted and flipped, and three
+quarters or more of its accuracy when it is cropped (Table~\ref{tab:frozen}). These are the
+starting points of every run.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{alone, a frozen expert gets 41.6\% (ViT) or 53.0\% (ResNet) on a whole image
+and 8.6 to 12.2\% on a crop.} Before training, on test, \%, mean of five trial seeds. \emph{One expert}:
+mean of the three experts' accuracies on copies of that kind. \emph{Group}: bagging.}
+\label{tab:frozen}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{one expert, on a copy that is} & \multicolumn{2}{c}{group, when all copies are} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+family & whole & \shortstack[r]{shifted\\and flipped} & cropped & \shortstack[r]{cropped\\and resized} & \shortstack[r]{shifted\\and flipped} & cropped \\
+\midrule
+\rows{tables/frozen.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{One expert: hearing against \self}\label{sec:first}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with whole images hearing adds nothing to an expert; with a cropped copy and a
+whole sender it adds 10.6 to 18.6 points, except \mean{} on the ResNet with resized crops.}
+One expert's accuracy on test, \%, mean of five trial seeds: over all of its copies, or, in the
+rows marked $\dagger$, on its cropped copies with a whole sender (Section~\ref{sec:measures}).
+Differences in points, paired by trial seed: mean [lowest, highest trial seed].
+\emph{Separated}: which hearing arms are ahead of \self{} on all five trial seeds and by at
+least 5 points on average.}
+\label{tab:first}
+\footnotesize\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}lrrrrllc@{}}
+\toprule
+copies & \shortstack[r]{before\\training} & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self & separated \\
+\midrule
+\rows{tables/first.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two things the table does not show at a glance. \self{} already learns to do much more with a
+crop than the frozen expert does (some cropped: ViT 9.9 to 22.9\%, ResNet 12.4 to 20.8\%), so
+the hearing arms beat a control that itself improved. And under attention the ViT expert
+holding a crop, with a whole sender, reaches 39.5\%, where a frozen expert on the whole image
+gets 41.6\%; the ResNet expert reaches 38.7\% against 53.0\%. With every copy cropped, no
+expert holds the whole image, and each ViT expert still gains 5.4 (\mean) and 8.1 (attention)
+points from the other two crops.
+Reading every run at its last five epochs instead of by the rule changes no verdict
+(Table~\ref{tab:epochs}).
+
+\subsection{Choosing: attention against \mean}\label{sec:choosing}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{attention is ahead of \mean{} on every trial seed in every condition with a
+cropped copy, by 2.7 to 12.9 points; with whole images the two are level.} Attention $-$ \mean{}
+on one expert's accuracy (as in Table~\ref{tab:first}; $\dagger$: on its cropped copies with a
+whole sender), test, points, paired by trial seed: mean [lowest, highest].}
+\label{tab:choosing}
+\begin{tabular}{@{}llc@{}}
+\toprule
+copies & attention $-$ \mean & trial seeds ahead \\
+\midrule
+\rows{tables/choosing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+The gap is widest with resized crops (ViT $+6.5$, ResNet $+12.9$). By construction a sender's
+position then no longer shows the place the receiver's position shows; that this is why \mean{}
+falls behind is a hypothesis (Section~\ref{sec:discussion}). Under attention, a receiver with a
+cropped copy puts 0.54 to 0.68 of its weight on one whole sender and 0.20 to 0.22 on one other
+cropped copy (Table~\ref{tab:weights}); even weights would be 0.33.
+
+\subsection{Two checks on the expert's gain}\label{sec:controls}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with the other experts' streams taken from another image, an expert with a
+cropped copy falls well below \self.} One expert's accuracy on test, \%, mean of five trial
+seeds, over all of its cropped copies (over all copies under ``own shift and flip''). This is a
+wider set than Table~\ref{tab:first}'s in the two ``some cropped'' conditions, because ``has a
+whole sender'' means nothing once the senders are about another image. \emph{Shuffled}: the
+same trained channel with shuffled senders. \self{} hears nobody else and is unchanged by it.}
+\label{tab:shuffled}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{\mean} & \multicolumn{2}{c}{attention} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+copies & \self & as trained & shuffled & as trained & shuffled \\
+\midrule
+\rows{tables/shuffled.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The gain needs senders that hold the same image.} With shuffled senders, an expert with a cropped copy gets
+3.7 to 16.8\%, which is 6.5 to 19.0 points below \self{} (Table~\ref{tab:shuffled}). Under ``own shift and flip'' shuffling costs 0.1 to 3.8 points: the gate is open by only 0.03
+to 0.22 there (Table~\ref{tab:gate}), so little of what is heard is written.
+
+\textbf{When nobody holds the whole image, crops in place still help each other and resized
+crops do not} (Table~\ref{tab:nobody}). On images where all three copies are cropped, hearing
+adds 0.7 to 7.1 points to an expert under ``some cropped'', and $-2.7$ to $+0.5$ under ``some
+cropped and resized''.
+
+\textbf{Hearing costs an expert with a whole copy little:} $-0.7$ to $+1.3$ points against
+\self{} (Table~\ref{tab:wholecost}).
+
+\subsection{The group's answer}\label{sec:group}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the group's answer moves by 0.2 points with whole images, by $-0.9$ to $+2.6$
+when some copies are cropped, and by $+3.6$ and $+6.2$ on the ViT when all are.} Accuracy of the
+averaged answer over all test images, \%, mean of five trial seeds; differences from \self{} in
+points, paired, with the number of trial seeds ahead. \emph{Bagging}: the frozen experts on the
+same copies, no channel. \emph{Whole copies only}: bagging with the experts holding a crop left
+out (Section~\ref{sec:measures}); it does not exist where no copy or every copy is cropped.}
+\label{tab:group}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrll@{}}
+\toprule
+copies & bagging & \shortstack[r]{whole\\copies only} & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/group.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+With every copy cropped the ViT group gains on every trial seed (lowest $+3.3$ under \mean{}
+and $+5.8$ under attention). On the ResNet with resized crops no trained group reaches bagging
+over the whole copies only (49.9 to 50.8\% against 51.4\%).
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{figures/group.pdf}
+\caption{\tldr{the fewer whole copies a condition has, the further the group falls below the
+same experts on whole images, and the more hearing wins back; it never wins back all of it.}
+The group's answer on test: one dot per trial seed, the dash is their mean. The dashed grey line
+is the same experts on whole images without hearing (the \self{} group under ``own shift and
+flip'': 49.3\% ViT, 62.4\% ResNet). The numbers are Table~\ref{tab:group}'s.}
+\label{fig:group}
+\end{figure}
+
+\paragraph{The expert's gain and the group's gain.} Table~\ref{tab:convert} puts the two side by side, with every copy of an expert counted. Where
+some copies are cropped, an expert gains 0.6 to 7.5 points and the group $-0.9$ to $+2.6$.
+In every condition with a cropped copy, hearing also makes the experts agree more often.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{most of an expert's gain reaches the group's answer only when every copy is
+cropped.} Test, mean of five trial seeds. \emph{One expert}: its accuracy over all of its
+copies in every row, arm $-$ \self, points; in the two ``some cropped'' conditions this is
+smaller than in Table~\ref{tab:first}, which counts only the cropped copies with a whole
+sender. \emph{Agreement}: share of pairs of experts giving the same
+answer, \%. \emph{Group}: the averaged answer, arm $-$ \self, points (Table~\ref{tab:group}).}
+\label{tab:convert}
+\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{one expert, $-$ \self} & \multicolumn{3}{c}{agreement} & \multicolumn{2}{c}{group, $-$ \self} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}\cmidrule(l){7-8}
+copies & \mean & attention & \self & \mean & attention & \mean & attention \\
+\midrule
+\rows{tables/convert.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{By how many copies are whole.} Within the ``some cropped'' conditions the test
+images can be sorted by how many of their three copies are whole (Table~\ref{tab:bywhole}). On
+the ViT with crops in place, attention adds 4.3 points to the group when no copy is whole, 3.9
+with one, 1.3 with two and 0.3 with three. With resized crops and no whole copy, hearing lowers
+the group's answer in both families ($-2.1$ to $-5.5$): three resized crops show different
+places at the same position.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with crops in place, hearing adds most to the group's answer on the images where
+fewest copies are whole; with all three whole it adds nothing or costs.} The group's answer on
+the test images with 0, 1, 2 or 3 whole copies (about 1/8, 3/8, 3/8 and 1/8 of the test set):
+arm $-$ \self, points, mean of five trial seeds.}
+\label{tab:bywhole}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{4}{c}{whole copies of the image} \\
+\cmidrule(l){3-6}
+copies & arm & 0 & 1 & 2 & 3 \\
+\midrule
+\rows{tables/by_whole.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What this does not show}\label{sec:discussion}
+
+The findings are the six points of the abstract. Their limits:
+\begin{itemize}
+\item \emph{Not that a group on crops is a good ensemble.} Every group on reduced inputs is
+  below the same experts on whole images (Section~\ref{sec:next}).
+\item \emph{Not what experts trained for crops would do.} These experts saw whole images only.
+\item \emph{Not a comparison of tuned arms.} Every arm ran at one setting, \self{} included.
+\item \emph{Not sizes beyond five trial seeds.} The signs above hold on every trial seed; the
+  sizes vary most with resized crops (attention $-$ \self{} from $+12.2$ to $+20.6$ on the
+  ResNet; Table~\ref{tab:first}).
+\end{itemize}
+
+\paragraph{Against the expectations written in the experiment's plan before the runs.} The null
+with whole images and
+the gain with a whole sender were expected. The ViT's gain with every copy cropped was not: a
+few points for an expert and about one for the group were expected, and 5.4 to 8.1 and 3.6 to
+6.2 were measured.
+
+\paragraph{Hypotheses, not tested here.}
+\begin{itemize}
+\item \emph{Why the ViT gains more than the ResNet from crops in place.} A ViT block lets every
+  position read every other, so a written-in patch can inform the whole stream; a ResNet block
+  reads a $3\times3$ neighbourhood.
+\item \emph{Why \mean{} fails on the ResNet with resized crops.} It averages positions that no
+  longer show the same place.
+\end{itemize}
+
+\paragraph{Choices in the build that were the writer's, not the project's.} The experiment ran
+on the writer's recommended defaults: these four conditions; windows of $16\times16$ on a grid
+of 4 pixels; no strong augmentation such as RandAugment, which the experts never saw; the
+previous experiment's experts, channel and training; the same copies cropped as were damaged
+there; and which copies count for one expert's accuracy in each condition. The last is the one that
+changes a number: with all of an expert's copies counted, its gains are those of
+Table~\ref{tab:convert}, under half the size.
+
+\section{Next steps: towards an ensemble that uses communication}\label{sec:next}
+
+\subsection{What such an ensemble has to beat}
+
+A group whose experts hear each other is worth building if its answer beats three things:
+\begin{enumerate}[itemsep=0pt]
+\item \emph{the same group not hearing} (its \self{} control): otherwise the channel adds
+  nothing;
+\item \emph{the ordinary ensemble of the same experts}: for frozen experts that is bagging;
+\item \emph{the same budget spent without communication}: here, the same experts simply given
+  whole images.
+\end{enumerate}
+Table~\ref{tab:bars} holds this experiment's best arm against each. With a cropped copy the
+attention group beats its control (except on the ResNet with resized crops) and bagging. It
+does not beat the same experts on whole images. With every copy cropped, cropping costs the
+ViT's \self{} group 17.0 points and attention wins back 6.2; on the ResNet it costs 28.1 and
+attention wins back 2.3. And the crops save nothing here: a frozen expert runs over the black
+pixels too.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{with cropped copies the attention group beats its control and bagging, but not
+the same experts on whole images.} The attention group's answer on test, \%, and its difference
+in points from four references (mean of five trial seeds, paired). \emph{\self}: the same group
+not hearing. \emph{Bagging}: the frozen experts on the same copies. \emph{Whole images}: the
+\self{} arm under ``own shift and flip'', one expert of it and the group of three.}
+\label{tab:bars}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & & \multicolumn{4}{c}{attention group minus} \\
+\cmidrule(l){3-6}
+copies & \shortstack[r]{attention\\group} & \self & bagging & \shortstack[r]{one expert,\\whole images} & \shortstack[r]{the group,\\whole images} \\
+\midrule
+\rows{tables/bars.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What hearing has added to a group so far}
+
+Table~\ref{tab:standing} collects what hearing added to the group's answer over its \self{}
+control in this experiment and three earlier ones of ours:
+\begin{itemize}
+\item \emph{Frozen experts on whole images.} 34 comparisons of channel designs (mixers, writes,
+  and the blocks read and written) on frozen experts like these, every expert given the same
+  image.
+\item \emph{The previous experiment.} This report's channel and experts; half the copies were
+  blank, noise, or the image with noise added.
+\item \emph{Experts trained together.} Three experts trained from scratch at the same time on
+  whole images, with a channel that adds the average of the three streams (\mean) to each
+  expert's stream at two blocks. Its references were the same group hearing only itself (\self)
+  and a \emph{deep ensemble}: three experts trained apart, with no exchange, and averaged. One
+  variant, \emph{message dropout}, drops each other expert's stream with probability 0.3 per
+  training image, so that no expert can rely on what it hears.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{hearing added under half a point wherever frozen experts all held the whole
+image, and most where none did; experts trained together lost by hearing unless what they heard
+was made unreliable.} The group's answer on test, hearing arm $-$ \self{} control, points: the
+range over families and hearing arms of each experiment's means over five trial seeds. The
+rows not from this experiment are quoted from our earlier reports.}
+\label{tab:standing}
+\begin{tabular}{@{}L{0.31\linewidth}L{0.31\linewidth}L{0.31\linewidth}@{}}
+\toprule
+experiment & each expert is given & hearing $-$ \self, group \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Frozen experts, trained channel}} \\
+34 channel designs & the same whole image & $-0.53$ to $+0.20$ \\
+previous experiment, no damage & the same whole image & $-0.1$ to $+0.1$ \\
+this one, own shift and flip & its own view of the whole image & $-0.2$ to $+0.2$ \\
+previous, blank or noise copies & half the copies hold nothing & $-0.9$ to $+0.4$ \\
+previous, noisy images & half the copies have noise added & $+0.9$ to $+1.9$ \\
+this one, some cropped & half the copies are crops & $-0.9$ to $+2.6$ \\
+this one, all cropped & its own crop & $-1.5$ to $+6.2$ (ViT $+3.6$, $+6.2$) \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Experts trained together from scratch, with the channel}} \\
+\mean & the same whole image & $-3.0$ to $-0.5$ \\
+\mean{} with message dropout & the same whole image & $-1.3$ to $+1.1$ (ViT $+0.6$, $+1.1$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Measured: with frozen experts, hearing added nothing to the group where every expert held the
+whole image. It added most in the one condition where no expert did, on the ViT ($+3.6$,
+$+6.2$) and under attention on the ResNet ($+2.3$). With experts trained
+together on whole images, hearing lowered the group's answer; that experiment's report measured
+that the experts came to agree far more often (on the ResNet, 88\% of pairs against 70\% for
+\self), so that averaging them added less. Message dropout won back 1.0 to 1.8 points (both quoted from that report).
+
+\subsection{Two readings, and what would separate them}
+
+Two readings fit Table~\ref{tab:standing}. No experiment of ours separates them.
+\begin{itemize}
+\item \emph{Different parts.} Hearing raises a group's answer when its experts hold parts of
+  the input that the others lack.
+\item \emph{Weak alone.} Hearing raises a group's answer when its experts are weak alone,
+  whatever the cause. Experts that hold the whole image are not, so there is nothing to add.
+\end{itemize}
+What is in hand:
+\begin{itemize}
+\item \emph{Images with a whole copy} need only the second reading. An expert with a crop holds
+  nothing its whole sender lacks, and the ViT group still gains 3.9 points under attention on
+  the images with one whole copy (Table~\ref{tab:bywhole}): two weak members of the average
+  were made strong.
+\item \emph{Images with no whole copy} fit both: there the experts are weak and hold different
+  parts ($+4.3$ in the same table; $+6.2$ with every copy cropped). On such images crops in
+  place help an expert and resized crops do not (Table~\ref{tab:nobody}). That leans to the
+  first reading, but resizing changes the scale as well as the place, so it is not a test.
+\end{itemize}
+The direct test gives every expert \emph{the same crop} of an image: each is as weak as in
+``all cropped'' and none holds anything the others lack. The two readings predict different
+things there (Table~\ref{tab:predictions}).
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the two readings disagree about a group whose experts all get the same crop.}
+What each reading predicts for the group's gain from hearing (arm $-$ \self) on the ViT under
+that condition, which has not been run. For comparison, measured here: $-0.2$ and $+0.2$ with
+whole images, $+3.6$ (\mean) and $+6.2$ (attention) with each expert's own crop.}
+\label{tab:predictions}
+\begin{tabular}{@{}L{0.2\linewidth}L{0.42\linewidth}L{0.3\linewidth}@{}}
+\toprule
+reading & with the same crop for every expert & predicted gain of the group \\
+\midrule
+different parts & nobody holds anything the others lack & about zero, as with whole images \\
+\addlinespace
+weak alone & the experts are as weak as with their own crops & near $+3.6$ and $+6.2$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The readings agree on one thing: where every expert holds the whole image, we have found
+nothing for hearing to add with frozen experts. A design in which communication matters then
+needs experts that are each short of something, and has to pay for that shortfall, for example
+by being cheaper.
+
+\subsection{Options}
+
+Table~\ref{tab:precedents} lists the published designs the options lean on. The steps are in
+the order I would run them; nothing below has been run.
+
+\begin{table}[H]\centering\small
+\caption{\tldr{in published designs, exchange between whole-image branches is worth about a
+point, training on part of the patches costs little, and plain averaging makes peers alike.} Numbers are the papers' own, on their own
+tasks; none is a result of ours.}
+\label{tab:precedents}
+\begin{tabular}{@{}L{0.2\linewidth}L{0.43\linewidth}L{0.29\linewidth}@{}}
+\toprule
+paper & what it does & its number \\
+\midrule
+CrossViT (Chen et al.\ 2021) & two ViT branches with different patch sizes, both on the whole
+  image; each branch's class token attends to the other's patches & ImageNet: 81.0\% with the
+  exchange, 80.2\% without \\
+\addlinespace
+PatchDropout (Liu et al.\ 2023) & a ViT trained on a random part of its patches and tested on
+  all of them & ImageNet: $-0.17$ points when trained on half the patches, $-1.41$ on three
+  tenths \\
+\addlinespace
+
+Online distillation with diverse peers (Chen et al.\ 2020) & peers that train on each other's
+  averaged predictions & reports that plain averaging makes peers ``quickly homogenize'', and
+  weights them by attention instead \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Step 0. The same crop for every expert (frozen experts, this harness).} One new
+condition: every copy cropped, with one window per image shared by the three experts. Same
+experts, channel, arms and trial seeds: 30 runs, about 20 minutes on our two GPUs (the 120 runs
+here took 79 minutes).
+\begin{itemize}
+\item \emph{The rule I propose.} Read it on the ViT, where the gain is largest: the group's
+  gain from hearing (arm $-$ \self) under the same crop, as a share of the same arm's gain
+  under own crops ($+3.6$ \mean, $+6.2$ attention), trial seed by trial seed. Under a third on
+  all five trial seeds, in both arms: the gain came from different parts. Over two thirds on
+  all five, in both arms: it came from the experts being weak alone. Anything else: both
+  contribute, in about that proportion.
+\item \emph{What it changes.} Under ``different parts'', step A's split is the point. Under
+  ``weak alone'', a split is only one way to make experts cheap and weak, and step A needs the
+  extra pair of arms named there.
+\item \emph{Optional.} A second new condition at the other end: windows that never overlap
+  (three of the four quarters of the image), where the experts differ more and are no weaker.
+  30 runs more.
+\end{itemize}
+
+\paragraph{Step 0b (optional). Frozen experts that were trained on crops.} The main caveat of
+this report is that its experts never saw a crop. The cheapest way to remove it keeps this
+harness: train each group's experts again with every training image cropped as here, freeze
+them, and rerun ``all cropped''. That is 15 experts per family to train and 30 runs. If hearing
+still adds several points to the group once \self{} is an expert that can read a crop, step A
+is worth its build; if the gain disappears, it is not. It does not replace step A: experts
+trained apart still talk through fixed translations, and they cannot adapt to each other.
+
+\paragraph{Step A (the main proposal). Split the image among experts that train together, and
+count the cost.} Three ViT experts train together from scratch with a channel, as in our
+experiment with experts trained together. Each expert gets a different part of every image, in
+training and at test, and the three parts cover the image between them: each $4\times4$ patch
+goes to exactly one expert, about a third of the patches each. The group then sees one image's
+worth of patches, not three.
+\begin{itemize}
+\item \emph{The rule I propose.} Communication's contribution is the split group under
+  attention minus the same split group under \self, paired by trial seed. It counts if it is positive on all five trial seeds and at least 2 points on average. (With
+  experts trained together, differences between arms varied over trial seeds with a standard
+  deviation of up to 0.8 points, so five trial seeds resolve about one point.) Separately, the split group under attention must not be below one expert on
+  the whole image, which sees as many patches as the whole group: 52.6\%
+  (Table~\ref{tab:targets}). If the \self{} group clears 52.6\% by itself, that is a result
+  about splitting, not about communication. For scale, three experts on whole images reach 58.8
+  to 59.3\% at three times the cost.
+\item \emph{Why.} (i) Both readings ask for experts that are short of something, and a split
+  makes them short in a way that can be paid back in cost. (ii) Every copy cropped is the only
+  place where hearing has added several points to a group. That is evidence about frozen
+  experts; whether it carries to experts trained together is what this step measures. (iii)
+  Experts trained together on whole images came to agree far more often when they heard each
+  other, and the group lost. Experts given different parts at least start from different
+  inputs. Whether that is enough is open: here too, hearing raised agreement
+  (Table~\ref{tab:convert}). (iv)
+  Training a ViT on part of its patches costs little in the one study I found, and peers that
+  average each other's outputs are reported to do better weighted by attention
+  (Table~\ref{tab:precedents}); hence attention as the design.
+\item \emph{Two parts.} The first is a feasibility step. It asks whether a group that is given
+  one image's worth of patches can reach one expert given the whole image, and what hearing
+  contributes to that. An expert's missing patches are black, as in this experiment, so the
+  channel can stay position by position and no computation is saved yet. The second, only if
+  the rule above is met, makes the cost equal: it drops the missing patches from each
+  expert's stream so that the group costs about as much as one expert. An expert then hears
+  positions it does not hold itself, which needs an exchange across positions; I would start
+  from CrossViT's, in which a branch's class token attends to the other branch's patches.
+\item \emph{Arms of the first part} are in Table~\ref{tab:armsA}: three trained arms $\times$
+  five trial seeds, 15 runs, plus the two references. Shuffled senders at evaluation check that
+  a gain is about the image. If step 0 points to ``weak alone'', add a pair in which every
+  expert gets the same third of the patches, under attention and under \self.
+\item \emph{Against it.} Nothing of it is measured: experts trained on a third of the patches
+  may be too weak for hearing to make up. The ResNet is the weaker candidate: with every copy
+  cropped its group gained 2.3 points under attention, against 6.2 on the ViT, and lost 1.5
+  under \mean{} (Table~\ref{tab:group}). And a split group that only matches one expert would
+  be no reason to build an ensemble.
+\item \emph{A decision it needs.} In October a pilot of ours used experts that each saw one
+  horizontal band of the image, as a case in which combining experts has to help. The project
+  set that design aside on 23 October, because limiting what an expert sees was judged to be
+  no longer ensembling. This step gives each expert a part of the image again, now with a
+  channel between the experts and with the cost counted. Whether that is within scope is the
+  project lead's call.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{step A has to land above one whole-image expert (52.6\%); three of them reach
+58.8 to 59.3\%.} ViT experts trained from scratch on whole images in our experiment with
+experts trained together; test, \%, mean of five trial seeds. \emph{Deep ensemble}: three
+experts trained apart and averaged. \emph{\self}: three experts trained on the same batches,
+hearing only themselves. A \emph{small} expert has a third of a full expert's weights, the
+\emph{wide} expert three times. The small groups show that three experts can beat one at equal
+weights on this task; they say nothing about splitting an image.}
+\label{tab:targets}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ViT, whole images, no exchange between experts & weights & test \\
+\midrule
+one full expert & 1.36M & 52.6 \\
+one wide expert & 3.75M & 55.0 \\
+three small experts, deep ensemble & 1.42M & 57.8 \\
+three small experts, \self & 1.42M & 58.0 \\
+three full experts, deep ensemble & 4.09M & 58.8 \\
+three full experts, \self & 4.09M & 59.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{each arm of step A removes one other explanation of a gain.} Proposed arms of
+its first part, ViT experts trained together from scratch; nothing here has been run. The last
+two rows exist already (Table~\ref{tab:targets}) and would be rerun with the same code.}
+\label{tab:armsA}
+\begin{tabular}{@{}L{0.25\linewidth}L{0.23\linewidth}L{0.44\linewidth}@{}}
+\toprule
+arm & each expert gets & what it rules out \\
+\midrule
+split, attention & its third of the patches & -- (the design: attention was ahead of \mean{}
+  in every crop condition here) \\
+\addlinespace
+split, \self & its third of the patches & that splitting and averaging do it, with no hearing \\
+\addlinespace
+split, \mean & its third of the patches & that hearing everyone is enough. It is also the only
+  mixer the code for experts trained together has today \\
+\addlinespace
+one expert & the whole image & that one expert on the same patches does as well \\
+\addlinespace
+three experts, \self & the whole image & nothing; it is the scale, at three times the cost \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Step B (alongside). Every expert keeps the whole image; make hearing unreliable.}
+With experts trained together, \mean{} with message dropout beat its \self{} control on the ViT
+by 0.6 and 1.1 points on five trial seeds (Table~\ref{tab:standing}). That experiment left open
+a confirmation on 15 trial seeds, with the \self{} control and the deep ensemble, and dropout
+rates above 0.3. It needs no new code. Its measured size so far is that 0.6 to 1.1 points, and nothing on the
+ResNet; CrossViT's exchange between two whole-image branches, on another task, is of the same
+order ($+0.8$). I would queue it beside step A: it is cheap, it stays within ordinary ensembling,
+and it is the only whole-image design of ours that has beaten its control.
+
+\paragraph{Not recommended.} \emph{More channel designs on frozen experts that all hold the
+whole image:} 34 designs and two further experiments found nothing there. \emph{Frozen experts
+with unequal inputs as the product,} a group whose members sometimes get a partial or degraded input, as in multi-agent perception
+where each agent sees part of a scene (When2com): this experiment and the previous one give the
+expert with the worse input a large gain and the group $-0.9$ to $+2.6$ points. That answers a
+robustness question, not the question of a better ensemble on ordinary inputs.
+
+\paragraph{Decisions needed before anything runs.}
+\begin{enumerate}[itemsep=0pt]
+\item Whether to run step 0 now.
+\item Whether experts that each see a part of the image are within scope (step A), given the
+  October decision.
+\item How the image is split in step A: each patch dealt to one expert at random, afresh for
+  every image (my default, the nearest to PatchDropout), or fixed regions such as bands.
+\item Whether to queue step B alongside.
+\end{enumerate}
+
+\section*{References}
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+\item C.-F.~Chen, Q.~Fan, R.~Panda. CrossViT: cross-attention multi-scale vision transformer for
+  image classification. ICCV 2021.
+\item D.~Chen, J.-P.~Mei, C.~Wang, Y.~Feng, C.~Chen. Online knowledge distillation with diverse
+  peers. AAAI 2020.
+
+\item Y.~Liu, C.~Matsoukas, F.~Strand, H.~Azizpour, K.~Smith. PatchDropout: economizing vision
+  transformers using patch dropout. WACV 2023.
+\item Y.-C.~Liu, J.~Tian, N.~Glaser, Z.~Kira. When2com: multi-agent perception via communication
+  graph grouping. CVPR 2020.
+\item R.~K.~Srivastava, K.~Greff, J.~Schmidhuber. Highway networks. arXiv:1505.00387, 2015.
+\end{itemize}
+
+\appendix
+
+\section{The channel}\label{sec:channel}
+
+\paragraph{Notation.} Experts are indexed by $i$ (the receiver) and $j$ (a sender), positions of
+the stream by $p$, images by $n$; $y_n$ is the label. $x^{(i)}_{a,p}$ and $x^{(i)}_{d,p}$ are
+expert $i$'s stream at position $p$ after block 2 (the \emph{read point}) and after block 4 (the
+\emph{write point}). $\sigma$ is the logistic function.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{figures/channel.pdf}
+\caption{\tldr{a receiver blends its own stream after block 4 with a mix of the three experts'
+translated streams from block 2.} What receiver $i$ does with one image. The grey parts are
+frozen or fixed; only the two blue parts train. The mixer is what the arms differ in. The dashed
+edge exists only under attention.}
+\label{fig:channel}
+\end{figure}
+
+\emph{1. Translations, fitted once and then fixed.} Receiver $i$ hears sender $j$ through an
+affine map, the same at every position, from $j$'s stream at the read point to $i$'s at the
+write point:
+\[
+h_{j\to i,p} = W_{j\to i}\, x^{(j)}_{a,p} + b_{j\to i}.
+\]
+Each map is fitted once on the joint split's whole images, without labels, to predict
+$x^{(i)}_{d}$ from $x^{(j)}_{a}$ (least squares for the ViT; a rotation and a shift for the
+ResNet), and is not trained afterwards. The receiver's own stream is translated too ($j = i$):
+it is what \self{} hears.
+
+\emph{2. The mixer} combines what receiver $i$ hears into $m_{i,p}$. Under \self,
+$m_{i,p} = h_{i\to i,p}$; under \mean, $m_{i,p} = \tfrac13 \sum_j h_{j\to i,p}$; under attention,
+$m_{i,p} = \sum_j w_{ij,p}\, h_{j\to i,p}$ with
+\[
+w_{ij,p} = \operatorname*{softmax}_{j}\; \frac{\big(Q_i\, x^{(i)}_{d,p}\big)\cdot\big(K_i\, h_{j\to i,p}\big)}{\sqrt{32}},
+\]
+where $Q_i$ and $K_i$ are trained affine maps to 32 dimensions, the same at every position.
+
+\emph{3. The write.} At each position a gate $g_{i,p}$ sets how much of the receiver's own
+stream is replaced by a trained affine map $A_i$ of what it received:
+\[
+x'^{(i)}_{d,p} = (1 - g_{i,p})\, x^{(i)}_{d,p} + g_{i,p}\, A_i(m_{i,p}),
+\qquad
+g_{i,p} = \frac{\sigma(u_{i,p} - 3) - \sigma(-3)}{1 - \sigma(-3)},
+\qquad
+u_{i,p} = v_i \cdot \big[x^{(i)}_{d,p}\,;\, m_{i,p}\big] + c_i .
+\]
+The gate reads the receiver's own stream and what it received through one trained linear map
+($v_i$, $c_i$), as in Highway Networks (Srivastava et al.\ 2015). Before training $v_i = 0$ and
+$c_i = 0$, so $g = 0$ exactly.
+
+\emph{What is optimised.} With $z_{n,i}$ expert $i$'s answer to image $n$ after hearing and
+$B = 128$ images per batch,
+\[
+L = \frac{1}{3B} \sum_{n=1}^{B} \sum_{i=1}^{3} \operatorname{CE}(z_{n,i},\, y_n).
+\]
+Gradients reach the write and the mixer through the frozen blocks 5--12.
+
+\section{Further tables}\label{sec:more}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{on images where all three copies are cropped, hearing still helps an expert when
+the crops are in place, and not when they are resized.} One expert's accuracy on its cropped
+copies of images with no whole copy, test, \%, mean of five trial seeds; differences from
+\self{} in points with the number of trial seeds ahead.}
+\label{tab:nobody}
+\begin{tabular}{@{}lrrrll@{}}
+\toprule
+copies & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/nobody.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{hearing costs an expert with a whole copy at most 0.7 points on average.} One
+expert's accuracy on its whole copies in the two ``some cropped'' conditions, test: \self{} in
+\%, differences in points, paired: mean [lowest, highest], and trial seeds ahead.}
+\label{tab:wholecost}
+\begin{tabular}{@{}lrlclc@{}}
+\toprule
+copies & \self & \mean{} $-$ \self & ahead & attention $-$ \self & ahead \\
+\midrule
+\rows{tables/whole_cost.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{the gate stays nearly closed when every expert has the whole image, and opens
+further for a receiver with a cropped copy than for one with a whole copy.} Gate opening: the
+mean of the gate $g_{i,p}$ over the positions of the grid (the ViT's class token is left out); 0
+keeps the receiver's own stream (its value before training) and 1 replaces it. On joint\_val, mean of five trial seeds.}
+\label{tab:gate}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{\self} & \multicolumn{2}{c}{\mean} & \multicolumn{2}{c}{attention} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+receiver's copy & cropped & whole & cropped & whole & cropped & whole \\
+\midrule
+\rows{tables/gate.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{a receiver with a cropped copy puts 0.54 to 0.68 of its attention on one whole
+sender.} The mean of the attention weight $w_{ij,p}$ over positions, for a receiver with a
+cropped copy, on one sender of each kind; even weights would be 0.33 each. On joint\_val, mean
+of five trial seeds.}
+\label{tab:weights}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+copies & on one whole other & on one cropped other & on itself \\
+\midrule
+\rows{tables/weights.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{\tldr{reading every run at its last five epochs instead of by the rule changes no
+verdict.} The rule picks each run's epochs by the group's joint\_val accuracy; 27 of the 120
+runs are read at epochs other than the last five. Here every run is read at the median over
+epochs 6 to 10 instead, a second reading that was not fixed before the runs. Differences in one expert's accuracy (as in Table~\ref{tab:first}; $\dagger$: on its cropped
+copies with a whole sender), test, points: mean / lowest trial seed (a lowest trial seed
+above zero means ahead on all five). \emph{Separated} and \emph{ahead} are as in Tables~\ref{tab:first} and~\ref{tab:choosing}. Every
+verdict (which arms are separated; whether attention is ahead of \mean{} on all five) comes out
+the same; a count short of five can differ by one.}
+\label{tab:epochs}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+copies & \mean{} $-$ \self & attention $-$ \self & separated & attention $-$ \mean & ahead \\
+\midrule
+\rows{tables/epochs.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
+
+\end{document}

@@ -1,0 +1,20 @@
+digraph expert {
+  rankdir=LR; nodesep=0.25; ranksep=0.32;
+  node [shape=box, style="rounded,filled", fillcolor="#f4f3ef", color="#52514e", fontname="Helvetica", fontsize=10];
+  edge [color="#52514e", arrowsize=0.6, fontname="Helvetica", fontsize=9, fontcolor="#52514e"];
+  img   [label="image", shape=plaintext, style=""];
+  embed [label="patch\nembedding"];
+  b1    [label="block 1"];
+  b2    [label="block 2"];
+  dots  [label="...", shape=plaintext, style=""];
+  b12   [label="block 12"];
+  head  [label="head\n(norm, mean,\nlinear)"];
+  out   [label="class\nprobabilities", shape=plaintext, style=""];
+  img -> embed;
+  embed -> b1 [label="d×8×8"];
+  b1 -> b2 [label="d×8×8"];
+  b2 -> dots [label="d×8×8"];
+  dots -> b12 [label="d×8×8"];
+  b12 -> head [label="d×8×8"];
+  head -> out;
+}

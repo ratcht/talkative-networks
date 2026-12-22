@@ -1,0 +1,547 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\self}{\texttt{self}}
+\newcommand{\mean}{\texttt{mean}}
+
+\title{Experts that hear each other on whole images:\\ message dropout confirmed at two sizes; no variation shown to improve on it\\[0.4ex]
+\large 120 runs on CIFAR-100}
+\author{Prepared by Claude (agent report)}
+\date{20 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Three networks (\emph{experts}) form a \emph{group} whose answers to an image are averaged;
+every expert is given the whole image. Experts trained together from scratch can \emph{hear}
+each other: at two points inside the network, each adds to its internal stream a linear map
+of the average of all three streams (\mean). With \emph{message dropout}, each other expert's
+stream is left out of that average with probability 0.3 during training. References: \self,
+the same group in which each expert hears only itself, and a \emph{deep ensemble}, three
+experts trained separately. Arms are compared on the same \emph{trial seeds} (a trial seed
+fixes a group's starting weights and the order of its data), by rules written before the
+runs. CIFAR-100 test accuracy, in points, averaged over trial seeds:
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Confirmed at two sizes.} Three ViT experts hearing \mean{} with message dropout
+  (\emph{the design}) beat \self{} by 1.13 and the deep ensemble by 1.25. With experts a third
+  of the size the gains are 1.23 and 1.19. On test each holds on all ten new trial seeds.
+\item \textbf{With hearing switched off at evaluation the group falls below \self.} The
+  full-size group falls from 59.7\% to 58.1\% on validation, below \self{} (58.8\%) on 8 of
+  10 trial seeds.
+\item \textbf{No variation is shown to improve on the design.} Each was tried on three trial
+  seeds, which cannot tell a tie from a few tenths of a point. Dropout rates 0.5 and 0.7 and
+  attention with message dropout are within 0.12 points of the design; the other
+  variations are 0.35 to 2.20 lower. None passes the rule for a ten-seed confirmation.
+\item \textbf{With five experts the direction is the same:} 0.46 ahead of \self{} and 1.02
+  ahead of the deep ensemble, on three trial seeds, which do not confirm it.
+\item \textbf{On the ResNet no hearing group is ahead of \self.} Five of six are 0.77 to 3.32
+  points below their \self{} reference and the sixth is within 0.06 of it; \self{} is itself
+  0.60 below a deep ensemble.
+\item \textbf{Hearing raises each expert more than the group.} In every hearing arm each
+  expert gains over \self{} (0.5 to 4.9 points), while the group moves by $-1.6$ to $+1.2$ on
+  the ViT and $-3.3$ to $-0.1$ on the ResNet.
+\end{enumerate}
+\textbf{What this gives the project:} one design that beats both \self{} and a deep ensemble,
+by about a point, at two sizes, on one family. \textbf{Caveats:} one family, one data set,
+experts that reach about 53\% alone; items 3 to 6 rest mostly on three trial seeds.
+\end{abstract}
+
+\section{The question}
+
+Every expert here is given the whole image (a second report, ``Experts that hold different
+inputs'', covers experts that are each given a part). Letting experts trained together hear
+the plain average of their streams has not made the group better than the same group
+without hearing: on trial seeds 0 to 2 it is 0.46 points below \self, ahead on one of the
+three (Table~\ref{tab:gains}). With message dropout it was ahead in earlier runs on trial
+seeds 0 to 4: by 0.58 points on test, on 4 of the 5 (Table~\ref{tab:confirm}). Those five trial seeds picked the design, so they cannot
+confirm it. This report asks three things. Does the design hold on new trial seeds, and when
+the whole group has only one expert's weights? Does any single change to it (how often a
+message is dropped, whom an expert hears, where, and with what gradient) do better? Does it
+carry to a group of five and to the ResNet?
+
+\section{Setup}
+
+\subsection{Terms}
+\begin{description}[leftmargin=1.2em]
+\item[Expert.] One network. \emph{Full size}: a ViT with 12 blocks of width 96 on
+  4$\times$4-pixel patches (1.36 million weights), or a ResNet with 12 blocks of width 64.
+  \emph{Small}: a ViT of width 56, so that three small experts have about the weights of one
+  full-size expert. An expert's \emph{stream} is the activation that every block reads and
+  adds to, with one vector per position (per patch).
+\item[Group.] Three experts (five in one block of runs). The \emph{group's answer} is the class
+  with the highest average probability over the experts.
+\item[Trial seed.] A number that fixes a group's starting weights and the order of its training
+  data. Arms are compared trial seed by trial seed, so a difference is between groups that
+  start alike.
+\item[Arm.] One way of letting the experts hear each other (Section~\ref{sec:hear}).
+\item[Data.] CIFAR-100, 100 classes: 45,000 training images, 5,000 validation images, which
+  also pick the epochs a run is read at, and the 10,000 official test images. Chance is 1\%.
+\end{description}
+
+\subsection{Experts trained together, and what they hear}
+\label{sec:hear}
+
+The experts start from random weights and are trained together with their family's usual recipe
+(200 epochs for the ViT, 100 for the ResNet, random crop and flip), each on its own
+cross-entropy loss. At two \emph{exchange points}, after block 4 and after block 8 in both
+families, each expert (the \emph{receiver}) adds to its stream a linear map of what it hears
+from the experts (the \emph{senders}; Figure~\ref{fig:exchange}). With $x_{i,p}$ expert $i$'s
+stream at position $p$ of an exchange point, and $M$ the number of experts,
+\[
+x_{i,p} \;\leftarrow\; x_{i,p} + W_i\, h_{i,p},
+\]
+where $W_i$ is a matrix with a bias that starts at zero, the same at every patch position
+(the ViT's class token has its own), and $h_{i,p}$ is what the expert hears. Because $W_i$
+starts at zero, no arm writes anything before training: at the first logged point, all ViT
+arms of a trial seed with the same number of experts have the same accuracy. The arms differ in
+$h_{i,p}$:
+\begin{description}[leftmargin=1.2em]
+\item[\self] $h_{i,p}=x_{i,p}$: the expert hears only itself. It has the same map $W_i$ and
+  the same batches as the hearing arms, so \mean{} minus \self{} is the effect of the other
+  experts' streams and nothing else. It is a hearing arm's \emph{\self{} twin}.
+\item[\mean] $h_{i,p}=\frac{1}{M}\sum_{j} x_{j,p}$: the average of the streams at that position,
+  its own included.
+\item[attention] $h_{i,p}=\sum_j a_{i,j,p}\,x_{j,p}$ with
+  $a_{i,j,p}=\operatorname{softmax}_j\big((Q_i x_{i,p})\cdot(K_i x_{j,p})/\sqrt{32}\big)$: the
+  expert chooses, at each position, how much to take from each expert. $Q_i$ and $K_i$ are
+  linear maps with a bias, to 32 dimensions, which \self{} does not have. Both belong to the
+  receiver $i$: each expert learns its own way of reading the others.
+\item[Message dropout.] For each training image and each receiver, every \emph{other} expert's
+  stream is left out with probability $q$, independently; one draw serves both exchange
+  points. The receiver's own stream is always kept, and the average (or the attention) is
+  taken over the streams that are left. Nothing is dropped at evaluation. Toy example with
+  $q=0.3$: for one image, expert 1 may hear the average of all three streams, while expert 2
+  hears only itself and expert 3.
+\item[The design.] \mean{} with message dropout at $q=0.3$ and both exchange points: the arm
+  that was ahead in the first look.
+\item[Deep ensemble.] Three experts trained separately, each with its own batch order and
+  crops, with no exchange. It is the usual way to build an ensemble and the reference a design
+  must not lose to.
+\end{description}
+In a hearing arm an expert's loss also trains the experts it hears, because their streams enter
+its answer. \emph{No gradient to senders} removes that: what a receiver hears from the others is
+treated as a constant, so each expert's weights are trained by its own loss alone. The numbers
+computed in the forward pass do not change.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/exchange.pdf}
+\caption{\tldr{An expert trained together with others hears them at two points.} After block 4
+and after block 8 a mixer (\self, \mean{} or attention) combines the streams, and a linear map
+of the result, starting at zero, is added to the expert's own stream.}
+\label{fig:exchange}
+\end{figure}
+
+\FloatBarrier
+\subsection{What is measured}
+\label{sec:measures}
+
+Every run's number for a quantity is its median over the five epochs around the epoch with the
+best validation accuracy of the group, so that no number rests on a single epoch. Accuracies
+are in percent and differences in points. Validation numbers are read at epochs picked on
+validation itself and are flattered by that; test numbers are not.
+\begin{description}[leftmargin=1.2em]
+\item[The group's accuracy.] The share of images the group's answer gets right. The rules read
+  this.
+\item[Each expert's accuracy.] The share of images one expert's own answer gets right, after
+  hearing, averaged over the experts. Reference: 53\% for a ViT expert of the \self{} group.
+\item[Agreement.] The share of pairs of experts that give the same answer to an image, averaged
+  over images. If three experts answer cat, cat and dog, one pair of three agrees: 1/3. It
+  does not say whether the answers are right. Reference: 53\% for three ViT experts that hear
+  only themselves (Table~\ref{tab:hearing}).
+\item[Hearing switched off.] The trained group, evaluated with each expert hearing only
+  itself: the weights are those learned while hearing, and the other experts' streams are
+  withheld. It is a probe of the trained weights, not the \self{} arm, which was also
+  \emph{trained} without hearing. Reference: the \self{} group.
+\item[Senders shuffled.] Each expert hears the other experts' streams after each evaluation
+  batch of 1,000 images is reordered at random, its own unchanged: answering one image, it
+  hears what the others made of another. Reference: the group as trained.
+\item[One expert removed.] The group with one expert absent: the other two hear only each
+  other, and only their two answers are averaged. The number is the average over which expert
+  is removed. Reference: the \self{} group with one removed.
+\end{description}
+The last three are measured on validation only.
+
+\subsection{The runs, and the rules fixed before them}
+\label{sec:rules}
+
+Table~\ref{tab:runs} lists the 120 runs. A \emph{confirmation} uses ten new trial seeds. A
+\emph{first look} uses three, and can only pick what deserves a confirmation.
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{Two confirmations use ten new trial seeds each; six first looks use three and
+can only pick what to confirm.} The 120 runs. Each ViT first-look arm changes one thing in the
+design, the one its row names (the two arms without dropout change two); the five-expert and
+ResNet rows are read against references of their own. The references on trial seeds 0 to 4
+(\self, \mean, the design and the deep ensemble) were run before these, in the same way.}
+\label{tab:runs}
+\begin{tabular}{@{}L{0.20\linewidth}L{0.45\linewidth}rL{0.19\linewidth}@{}}
+\toprule
+block & arms & runs & trial seeds \\
+\midrule
+confirmation, full size & \self, the design, deep ensemble (ViT) & 30 & 5 to 14 \\
+confirmation, small size & the same three, with small experts & 30 & 5 to 14 \\
+\addlinespace
+dropout rate & $q$ = 0.1, 0.5, 0.7, 0.9 & 12 & 0 to 2 \\
+attention & attention in place of \mean, without dropout and with $q=0.3$ & 6 & 0 to 2 \\
+one exchange point & after block 8 only, after block 4 only; each with a \self{} twin that has
+  the same single point & 12 & 0 to 2 \\
+no gradient to senders & \mean{} without dropout and with $q=0.3$ & 6 & 0 to 2 \\
+five experts & \self, the design and a deep ensemble, each with five experts & 9 & 0 to 2 \\
+ResNet & $q$ = 0.5 and 0.7; block 8 only with its \self{} twin; no gradient to senders & 15 & 0 to 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{description}[leftmargin=1.2em]
+\item[Confirmation.] Read on the ten trial seeds 5 to 14 alone, since trial seeds 0 to 4 picked
+  the design. Confirmed if the design minus \self{} is above zero on average and on at least 8
+  of the 10 trial seeds, on test and on validation, and its test accuracy is not below the deep
+  ensemble's.
+\item[First look.] An arm \emph{goes forward} to a ten-seed confirmation if it is ahead of the
+  design on validation on all three trial seeds and by at least 0.5 points on average on test.
+\item[Five experts.] Direction only: is the design with five experts ahead of \self{} and of
+  the deep ensemble with five?
+\item[ResNet.] An arm goes forward if it is ahead of the ResNet's \self{} (its twin, for block
+  8 only) on validation on all three trial seeds.
+\end{description}
+
+\FloatBarrier
+\section{Results}
+
+\subsection{The confirmation, at two sizes}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{3.1pt}
+\caption{\tldr{On test the design beats \self{} and the deep ensemble on all ten new trial
+seeds, at both sizes; on validation the full-size gain over \self{} holds on 9 of 10.} The
+group's accuracy (\%), ViT. The three accuracy columns are test. Differences are means over
+trial seeds, with the number of trial seeds above zero in brackets; ``lowest to highest'' is
+the range of the test difference from \self{} over trial seeds. The rule reads the rows of
+trial seeds 5 to 14; the design was picked on trial seeds 0 to 4, so those rows do not test
+it.}
+\label{tab:confirm}
+\begin{tabular}{@{}llrrrllll@{}}
+\toprule
+ & trial & & the & deep & design $-$ \self, & lowest to & design $-$ \self, & design $-$ deep \\
+size & seeds & \self & design & ens. & test & highest & validation & ens., test \\
+\midrule
+\rows{tables/confirm.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both confirmations hold by the rule (Table~\ref{tab:confirm}). At full size the design is ahead
+of \self{} on test on 10 of 10 new trial seeds and on validation on 9 of 10, and ahead of the
+deep ensemble on 10 of 10. At the small size every one of the three comparisons holds on 10 of
+10. Figure~\ref{fig:confirm} shows the trial seeds one by one. The smallest of the 20 new test
+differences from \self{} is $+0.52$.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.86\textwidth]{figures/confirm.pdf}
+\caption{\tldr{On test every new trial seed is above zero, at both sizes and against both
+references.} The design's test accuracy minus that of \self{} and of the deep ensemble, one dot
+per trial seed, with a bar and a number at each mean. Open dots are the five trial seeds that
+picked the design.}
+\label{fig:confirm}
+\end{figure}
+
+\FloatBarrier
+\subsection{What the same weights buy}
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{Three small experts with the design reach 59.2\% with about the weights of one
+full-size expert, which alone reaches 52.7\%.} Test accuracy (\%), ViT, whole images, mean over
+trial seeds. \emph{Weights} counts the experts alone (a small expert has 0.47 million); the
+exchange maps of \self{} and the design add about 3\% more (0.11 million to three full-size
+experts). \emph{One expert trained alone} is the mean accuracy of the full-size deep
+ensemble's experts. The wide expert has 12 blocks of width 160 and ran on trial seeds 0 to 4
+only.}
+\label{tab:cost}
+\begin{tabular}{@{}L{0.50\linewidth}rll@{}}
+\toprule
+ & weights, & trial seeds & trial seeds \\
+ & millions & 0 to 4 & 5 to 14 \\
+\midrule
+\rows{tables/cost.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:cost} puts the design beside what the same number of weights buys elsewhere.
+On trial seeds 5 to 14, with about 1.4 million weights, one expert reaches 52.7\%, three small
+separate experts 58.0\%, and three small experts with the design 59.2\%. On trial seeds 0 to
+4, one wide expert with 3.75 million weights reaches 55.0\%, below every group of three in the
+table. Weights are not computation: a group runs three networks, and computation was not
+measured.
+
+\FloatBarrier
+\subsection{Hearing switched off at evaluation}
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{With hearing switched off at evaluation, the design's group falls below \self{}
+on average, and so does each of its experts.} ViT, validation (\%), mean of trial seeds 5 to
+14. Indented rows are the design's trained group with hearing changed at evaluation
+(Section~\ref{sec:measures}); there, each expert and agreement are those of the experts'
+answers under that change. Hearing switched off minus \self: $-0.68$ at full size (above zero
+on 2 of 10 trial seeds) and $-0.58$ at the small size (4 of 10).}
+\label{tab:hearing}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{validation} \\
+\cmidrule(l){2-5}
+ & the group & each expert & agreement & one expert removed \\
+\midrule
+\rows{tables/hearing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+With hearing switched off, the design's experts are less accurate than the experts of the
+\self{} group (Table~\ref{tab:hearing}): 51.3\% against 52.8\% at full size, and the group
+58.1\% against 58.8\%. The small size shows the same: 57.0\% against 57.6\%. So on average the design's advantage over \self{} is gone when hearing is switched off: the
+group is then below \self{} on 8 of 10 trial seeds at full size and on 6 of 10 at the small
+size. With
+the other experts' streams taken from another image the group falls to about 20\%: the
+experts use what they hear, and it has to come from the same image. With one expert
+removed the design's group is at 57.1\%, against 56.7\% for the \self{} group with one
+removed.
+
+\FloatBarrier
+\subsection{Variations of the design}
+\label{sec:settings}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{2.4pt}
+\caption{\tldr{No variation goes forward. Rates 0.5 and 0.7 and attention with dropout are not
+shown to differ from the design; without the gradient to senders the group loses more than a
+point.} ViT, full size, trial seeds 0 to 2. The group, each expert and agreement are test (\%);
+\emph{hearing off} is the group on validation with hearing switched off (\%). Differences are
+the row minus the design, with the trial seeds above zero in brackets. \emph{Goes forward}:
+ahead of the design on validation on all three trial seeds and by at least 0.5 on test; three
+trial seeds cannot tell a tie from a few tenths of a point, so ``no'' means not shown ahead.
+Plain \mean{} was run earlier and is not under the rule. Two cautions: these three trial seeds
+are among the five that picked the design, and one repeat of an earlier run (\self, trial
+seed 0) differed from it by 0.27 points on test (58.88\% against 59.15\%).}
+\label{tab:settings}
+\begin{tabular}{@{}lrrrrllc@{}}
+\toprule
+ & the & each & agree- & hearing & $-$ design, & $-$ design, & goes \\
+ & group & expert & ment & off & test & validation & forward \\
+\midrule
+\rows{tables/settings.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Dropout rate.} Rates 0.5 and 0.7 are within 0.10 points of rate 0.3 on the group's
+test accuracy; 0.1 and 0.9 are about half a point lower (Table~\ref{tab:settings}). On these
+three trial seeds, what the rate changes is each expert and the agreement
+(Figure~\ref{fig:rate}). From rate 0.1 to
+0.9 each expert falls from 56.5\% to 54.0\% and agreement from 66.2\% to 55.2\%, while the
+group stays between 59.3\% and 59.9\%. With hearing switched off (validation), a group trained
+with no dropout is at 5.9\%, where chance is 1\%; with rate 0.1 it is at 55.9\%, and from 0.3
+up at about 58\%.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/rate.pdf}
+\caption{\tldr{From rate 0.1 to 0.9, a higher dropout rate lowers each expert and the
+agreement together, and the group stays within 0.6 points.} Test, ViT, full size: one dot per
+trial seed (0 to 2) and a line through the means. Rate 0 is plain \mean. The dashed line is
+\self.}
+\label{fig:rate}
+\end{figure}
+
+\paragraph{Attention.} With message dropout, attention and \mean{} are within 0.12 points on
+test ($-0.03$ on validation). Without dropout both are lower, attention by 0.58 and \mean{} by
+1.01.
+
+\paragraph{One exchange point.} Both one-point arms are below the design on test on all three
+trial seeds, by 0.50 (block 8 only) and 0.35 (block 4 only). Each still beats a \self{} group
+with the same single point, by 0.59 on all three (Table~\ref{tab:gains}). With hearing after
+block 8 only, agreement is 63.1\%, beside the design's 62.4\%; after block 4 only it is
+55.8\%.
+
+\paragraph{No gradient to senders.} With dropout 0.3 kept, this is the one variation that
+costs more than a point: 1.27 below the design on test and 1.09 on validation, on all three
+trial seeds, and below \self{} (58.6\% against 59.3\%, Table~\ref{tab:five}). Each expert
+reaches 54.0\% against 56.1\% under the design. Agreement is lower too (57.0\% against
+62.4\%), so here lower agreement did not come with a better group.
+
+\FloatBarrier
+\subsection{Five experts}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{3.4pt}
+\caption{\tldr{On three trial seeds, the design with five experts is ahead of \self{} by 0.46
+and of the deep ensemble by 1.02; two more experts add 1.6 to 1.7 points to every arm.} ViT,
+full size, trial seeds 0 to 2 (\%). The group is given on test and on validation; each expert
+and agreement are test. \emph{Five $-$ three}: the same arm with five experts minus with
+three, test. The last two columns are the design minus the \self{} group and minus the deep
+ensemble of the same size, test. On validation the design with five is ahead of both on all
+three trial seeds too ($+0.83$ and $+1.57$).}
+\label{tab:five}
+\begin{tabular}{@{}lrrrrlll@{}}
+\toprule
+ & group, & group, & each & agree- & five $-$ & design & design $-$ \\
+ & test & valid. & expert & ment & three & $-$ \self & deep ens. \\
+\midrule
+\rows{tables/five.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+The direction of the three-expert result holds with five (Table~\ref{tab:five}): the design is
+ahead of both references on all three trial seeds, on test and on validation. The gain over
+\self{} is not larger than with three experts (0.46 against 0.56). Over its \self{} twin, each
+expert gains more with five than with three (4.9 points against 2.9), and agreement rises
+more (15.7 points against 8.7, Table~\ref{tab:gains}).
+
+\FloatBarrier
+\subsection{The ResNet}
+
+\begin{table}[!htb]\centering\small
+\setlength{\tabcolsep}{3.4pt}
+\caption{\tldr{No ResNet hearing group is ahead of \self; the nearest, without the gradient to
+senders, is not shown to differ from it, and a deep ensemble is 0.6 above.} ResNet, full size,
+trial seeds 0 to 2. The group, each expert and agreement are test (\%); \emph{hearing off} is
+validation (\%); differences are the row minus the ResNet's \self. $^\ast$Read against its
+twin, \self{} with block 8 only. \emph{Goes forward}: ahead of that reference on validation on
+all three trial seeds, for the four arms of this block.}
+\label{tab:resnet}
+\begin{tabular}{@{}lrrrrllc@{}}
+\toprule
+ & the & each & agree- & hearing & $-$ \self, & $-$ \self, & goes \\
+ & group & expert & ment & off & test & validation & forward \\
+\midrule
+\rows{tables/resnet.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+On these three trial seeds, hearing makes each ResNet expert better (71.3\% against 68.7\% at
+rate 0.3) and the group worse (Table~\ref{tab:resnet}). Under \mean{} with the gradient to
+senders kept, the experts agree on 81\% to 88\% of the images, against 69.7\% under \self.
+On these three trial seeds the loss is smaller at higher rates (1.18 at rate 0.3, 0.77 at
+0.7) and is not closed.
+Without the gradient to senders the group is not shown to differ from \self{} ($-0.06$ on
+test, $+0.05$ on validation, ahead on one trial seed of three), with agreement at 76.2\%. The
+ResNet's \self{} is not its strongest baseline: a deep ensemble is 0.60 above it on test on
+all three trial seeds, at 74.1\%, where the best hearing group reaches 73.5\%.
+
+\FloatBarrier
+\subsection{Each expert against the group}
+
+\begin{table}[!htb]\centering\small
+\caption{\tldr{On average in every hearing arm each expert gains (0.5 to 4.9 points) and the
+experts agree more (1.5 to 18.0 points); the group moves by $-1.6$ to $+1.2$ on the ViT and
+$-3.3$ to $-0.1$ on the ResNet.} Test. Each row is a hearing arm minus its \self{} twin (the
+\self{} group with the same exchange points and the same number of experts) on the same trial
+seeds, in points, with the trial seeds above zero in brackets. The twins' agreement is 51\% to
+54\% for the ViT and 69\% to 70\% for the ResNet. All but the first two rows rest on three
+trial seeds.}
+\label{tab:gains}
+\begin{tabular}{@{}llll@{}}
+\toprule
+hearing arm & each expert & agreement & the group \\
+\midrule
+\rows{tables/gains.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:gains} sets the two effects of hearing side by side, for every hearing arm
+against its \self{} twin. On average in every row each expert gains and the experts become
+more alike. From rate 0.1 to 0.9 on the ViT the two fall together, from $+3.2$ and $+12.4$ to
+$+0.8$ and $+1.5$. The group is ahead of its twin by 0.46 to 1.23 points in the ViT arms that
+have dropout 0.3 to 0.7 and keep the gradient to senders. It is within 0.1 points of its twin
+at rates 0.1 and 0.9 and under attention without dropout, and below it in the other ViT arms
+and in every ResNet arm.
+
+\section{What this does and does not show}
+
+\paragraph{Limits.}
+\begin{itemize}[leftmargin=1.2em]
+\item The confirmed gain is on one family (ViT) and one data set, with experts that reach
+  about 53\% alone. Nothing here says it holds for stronger experts.
+\item The first looks rest on three trial seeds. On ten trial seeds the design's gain over
+  \self{} ranged from $+0.52$ to $+1.62$ (Table~\ref{tab:confirm}), so three trial seeds can
+  show a loss of a point, as without the gradient to senders, but cannot tell a tie from a
+  difference of a few tenths.
+\item The first looks compare against the design on trial seeds 0 to 2, where its own gain
+  over \self{} is $+0.56$ on 2 of 3 (Table~\ref{tab:gains}), below its ten-seed value.
+\end{itemize}
+
+\paragraph{What surprised me.} Three results went against guesses I wrote down before the
+runs. The full-size gain was guessed to stay under a point and was 1.13. Hearing after block
+8 only was guessed to lower agreement and leave the group about level: agreement is 63.1\%
+beside the design's 62.4\%, and the group is 0.50 lower. Without the gradient to senders the
+group was guessed to stay within half a point of the design and lost 1.27.
+
+\paragraph{Hypotheses (not findings).}
+\begin{itemize}[leftmargin=1.2em]
+\item \emph{Message dropout helps by keeping each expert able to answer without the others,
+  not by making the experts differ.} For: the group's accuracy does not follow agreement
+  between rates 0.3 and 0.7. Against: at rate 0.1 the group with hearing switched off is
+  already at 55.9\%, and with hearing it is no better than \self{} ($+0.06$). Not tested
+  directly.
+\item \emph{The gain depends on the experts being trained to be useful to each other.} For:
+  without the gradient to senders each expert gains 0.8 points over \self{} where the design
+  gives 2.9 (Table~\ref{tab:gains}), and the group falls below \self. Against: on the ResNet
+  the same change is what brings the group back to \self.
+\item \emph{What limits the group is that hearing makes the experts alike faster than it makes
+  them better.} For: the ResNet, where agreement rises most and the group loses. Against: at
+  rate 0.9 on the ViT agreement barely rises ($+1.5$) and the group still does not gain. A
+  design that raised each expert without raising agreement would test it.
+\end{itemize}
+
+\paragraph{Choices of the writer, to confirm.} These are mine, are not confirmed, and a result
+could depend on them. The thresholds of the rules (8 of 10 trial seeds; 0.5 points and all
+three trial seeds for a first look), and three trial seeds for the first looks. Matching the
+small size by weights and not by computation. The widths: 56 for the small expert, and 160
+for the wide one, which has 3.75 million weights where three
+full-size experts have 4.09. In a group of five, the first three experts start from the
+weights they have in the group of three on the same trial seed. ``No gradient to senders''
+built as a switch that cuts the gradient through every stream a receiver hears from another
+expert, and nothing else. The form of message dropout (drawn per image and receiver, one
+draw for both exchange points, the receiver's own stream always kept), the attention's 32
+dimensions, and measuring hearing switched off, shuffled senders and one expert removed on
+validation only.
+
+\paragraph{What remains open.}
+\begin{itemize}[leftmargin=1.2em]
+\item \emph{The design stays as it is} (\mean, message dropout 0.3, both exchange points): no
+  variation earned a confirmation, and none is shown to be better.
+\item \emph{Five experts.} The direction held on three trial seeds; ten new trial seeds (30
+  runs) would confirm or refute it.
+\item \emph{Other families and stronger experts.} The gain is confirmed for one ViT at about
+  53\% per expert. On the ResNet every hearing group is at or below \self.
+\item \emph{A more expressive channel.} The channel here is the simplest possible: an average
+  and one linear map. Whether a richer one raises the group, or only makes the experts more
+  alike, is the next question. Every such arm needs a \self{} twin that carries the same
+  added part.
+\end{itemize}
+
+\end{document}

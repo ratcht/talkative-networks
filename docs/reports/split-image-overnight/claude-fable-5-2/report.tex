@@ -1,0 +1,764 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.12}\renewcommand{\floatpagefraction}{0.8}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\newcommand{\tldr}[1]{\textbf{TL;DR: #1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\self}{\texttt{self}}
+\newcommand{\mean}{\texttt{mean}}
+
+\title{Experts that hear each other: one gain confirmed on whole images,\\ and two tests of where a gain comes from\\[0.4ex]
+\large Three blocks of runs on CIFAR-100 (10--11 December 2026), and a plan for the next 18 hours}
+\author{Prepared by Claude (agent report)}
+\date{14 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+A \emph{group} is three networks (\emph{experts}) whose answers to an image are averaged. We ask
+whether letting the experts \emph{hear} each other, by adding to each expert's internal stream
+something computed from the others' streams, makes the group's answer better than the same group
+without hearing (\self). Three blocks of runs, 86 in all, were each read by a rule fixed before
+they ran. On test, in accuracy points:
+\begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=2pt]
+\item \textbf{Confirmed: on whole images, three ViT experts trained together and hearing the
+  average of their streams, with message dropout, beat \self{} by 1.13 points and a deep
+  ensemble by 1.25,} each on all ten new trial seeds (60.1\% against 58.9\% and 58.8\%). A deep ensemble is
+  three experts trained separately. The rule asked for a gain over \self{} on at least 8 of
+  the 10, on test and on validation, and no loss to the deep ensemble. The experts are not better networks on their own: with
+  hearing switched off at test the group is at 58.1\% on validation, below \self{} (58.8\%).
+  It is ahead only while the experts hear.
+\item \textbf{Frozen experts given crops gain nothing from hearing when all three get the same
+  crop:} $-0.25$ points for the ViT group, against $+3.57$ and $+6.23$ when each expert has its
+  own crop. The rule asked how much of the own-crop gain is left with the same crop. Less than a third
+  is left on every trial seed, which the rule reads as: the gain of frozen experts came from
+  their holding different parts of the image.
+\item \textbf{With the image split among three ViT experts trained together, hearing adds 1.35
+  points, on all five trial seeds.} The rule, with a threshold the writer set beforehand, asked
+  for 2 points, so by the rule this does not count. The group reaches
+  55.1\%: 2.5 above one expert trained alone on whole images, and 4.2 below a \self{} group
+  of three experts given whole images. Attention does find the missing patch: at a patch an expert lacks, 94\% of what it hears at
+  the first exchange comes from the expert that holds it. Yet a group whose experts all hold
+  the \emph{same} third gains about as much from hearing ($+0.99$), and the rule that asks why
+  hearing helps comes out undecided.
+\item \textbf{In every comparison of experts trained together, hearing raises each expert far
+  more than the group:} each expert by 2.7 to 6.0 points and the agreement between experts by 9
+  to 18 points, while the group moves by $-0.50$ to $+1.35$.
+\end{enumerate}
+\textbf{For the goal of an ensemble that uses communication:} there is now one confirmed design,
+on one family, worth about a point. The split image is not a candidate as built: it costs three
+experts' computation and is below three whole-image experts of a third the size, which cost a
+third of it.
+Section~\ref{sec:next} proposes 18 hours of runs that vary the confirmed design one setting at
+a time (how much, whom, where and with what gradient the experts hear) and test it at one
+expert's computation, in a larger group and on the ResNet.
+\textbf{Caveats:} the confirmed gain is on the ViT and CIFAR-100 only, at one untuned dropout
+rate; the split-image block has five trial seeds.
+\end{abstract}
+
+\section{The three questions}
+
+Earlier experiments left three questions open, one per block.
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Confirmation.} On five trial seeds, a ViT group hearing the average of its
+  streams with message dropout was ahead of \self{} by about half a point. Does that hold on
+  ten new trial seeds?
+\item \textbf{Same crop.} Frozen experts that were each handed a different crop of the image
+  gained from hearing. Was that because they held \emph{different parts} of the image, or
+  because an expert on a crop is \emph{weak alone} and any second opinion helps? Giving all
+  three the same crop keeps each expert as weak and removes the difference.
+\item \textbf{Split image.} If the experts are trained on parts of the image, so that a part is
+  something they have seen, and the parts together are the whole image, does hearing raise the
+  group's answer, and how close does the group come to experts given whole images?
+\end{enumerate}
+
+\section{Setup}
+
+\subsection{Terms}
+\begin{description}[leftmargin=1.2em,itemsep=1pt]
+\item[Expert.] One network: a ViT (12 blocks, width 96, 4$\times$4-pixel patches) or, in the
+  first block only, also a ResNet (12 blocks, width 64). An expert's \emph{stream} is the
+  activation that every block reads and adds to; it has one vector per position (per patch).
+\item[Group.] Three experts. The \emph{group's answer} is the class with the highest average
+  probability over the three experts.
+\item[Trial seed.] A number that fixes a group's starting weights and the order of its training
+  data. Arms are compared trial seed by trial seed, so a difference is between groups that start
+  alike and see the same batches.
+\item[Arm.] One way of letting the experts hear each other, defined below.
+\item[Data.] CIFAR-100. Experts trained together use 45,000 training images; 5,000 more are the
+  validation split (called \texttt{joint\_val} in the code) and the 10,000 official test images
+  are test.
+\end{description}
+
+\subsection{Experts trained together, and what they hear}
+
+In the second and third blocks the three experts start from random weights and are trained
+together for 200 epochs, each on its own cross-entropy loss. At two \emph{exchange points},
+after block 4 and after block 8, each expert adds to its stream a linear map of what it hears
+(Figure~\ref{fig:exchange}). Write $x_{i,p}$ for expert $i$'s stream at position $p$ of an
+exchange point, and $M=3$ for the number of experts:
+\[
+x_{i,p} \;\leftarrow\; x_{i,p} + W_i\, h_{i,p},
+\]
+where $W_i$ is a matrix with a bias, the same at every position, that starts at zero, and
+$h_{i,p}$ is what the expert hears. The arms differ in $h_{i,p}$:
+\begin{description}[leftmargin=1.2em,itemsep=1pt]
+\item[\self] $h_{i,p}=x_{i,p}$: the expert hears only itself. This is the control. It has the
+  same added weights as the hearing arms and is trained on the same batches, so a hearing arm
+  minus \self{} is the effect of the other experts' streams and nothing else. We call it the
+  hearing arm's \emph{\self{} twin}.
+\item[\mean] $h_{i,p}=\frac{1}{M}\sum_{j} x_{j,p}$: the average of the three streams at that
+  position, its own included.
+\item[attention] $h_{i,p}=\sum_j a_{i,j,p}\,x_{j,p}$ with
+  $a_{i,j,p}=\operatorname{softmax}_j\big((Q_i x_{i,p})\cdot(K_i x_{j,p})/\sqrt{32}\big)$: a
+  weighted average in which the expert chooses, at each position, how much to take from each
+  expert. $Q_i$ and $K_i$ are linear maps to 32 dimensions that belong to the receiver. With
+  equal weights it is \mean.
+\item[Message dropout.] Used with \mean. For each training image and each receiver, every
+  \emph{other} expert's stream is left out of the average with probability 0.3; the receiver's
+  own stream is always kept. Nothing is dropped at test.
+\item[Deep ensemble.] Three experts trained separately, each on its own batch order, with no
+  exchange. It is the usual way to build an ensemble and the reference a design must not lose
+  to.
+\end{description}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/exchange.pdf}
+\caption{\tldr{An expert trained together with others hears them at two points.} After block 4
+and after block 8 a mixer (\self, \mean{} or attention) combines the streams, and a linear map
+of the result, starting at zero, is added to the expert's own stream.}
+\label{fig:exchange}
+\end{figure}
+
+\subsection{The three blocks}
+\label{sec:blocks}
+
+Table~\ref{tab:blocks} sets the blocks side by side. The split-image and confirmation blocks
+use the experts trained together of the last section. The same-crop block uses \emph{frozen}
+experts: each was trained alone on whole images beforehand and is not changed. Only a small channel between
+them is trained, for 10 epochs. This channel is a different mechanism from the exchange points
+above: it reads each expert's stream after block 2 and writes into it after block 4, through a
+gate that starts closed. Its three arms are the same \self, \mean{} and attention. It is the
+channel of our earlier experiment in which each frozen expert was given its own crop.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{The three blocks differ in whether the experts are frozen and in what each
+expert is given.} ``Runs'' counts the new runs; the comparison runs from earlier studies are on
+the same trial seeds.}
+\label{tab:blocks}
+\begin{tabular}{@{}L{2.4cm}L{3.9cm}L{4.3cm}L{3.9cm}@{}}
+\toprule
+ & Same crop & Split image & Confirmation \\
+\midrule
+Experts & ViT or ResNet, trained alone on whole images, then frozen & ViT, three trained together & ViT, three trained together \\
+\addlinespace
+Each expert is given & a 16$\times$16 crop, a quarter of the image, the rest black: its own crop, or the same crop for all & a third of the image's patches, the rest black: its own third, or the same third for all & the whole image \\
+\addlinespace
+What is trained & a small channel between the experts & the experts and their exchanges & the experts and their exchanges \\
+\addlinespace
+Arms & \self, \mean, attention & \self, \mean, attention (own third); \self, attention (same third) & \self, \mean{} with message dropout, deep ensemble \\
+\addlinespace
+Trial seeds & 0 to 4 & 0 to 4 & 5 to 14 \\
+Runs & 30 & 25, and one check & 30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{How the image is split.} The image is cut into the ViT's own 64 patches. Under the
+\emph{split} deal every patch goes to exactly one expert at random, so each expert holds 21 or
+22 patches and the three copies together are the image (Figure~\ref{fig:examples}). Under the
+\emph{same third} deal all three experts get the patches the split deal gives expert 1, and
+nobody holds the rest. A missing patch is black and stays in place, so position $p$ is the same
+place in the image for every expert. A black patch is still processed, so an expert given a
+third of the image costs as much computation as one given all of it. Training images are dealt afresh at every step; each
+validation and test image has one fixed deal per trial seed. A toy example: for a truck image,
+expert 1 may hold most of the cab and expert 2 the wheels. Under \self{} each answers from its
+own patches. Under attention, at a position expert 1 lacks, it can take the stream of the expert
+that holds that patch.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.40\textwidth]{figures/examples.pdf}
+\caption{\tldr{Under the split deal the three experts hold different thirds of an image; under
+the same-third deal they hold one third between them.} One test image (a pickup truck), trial
+seed 0. Black patches are missing.}
+\label{fig:examples}
+\end{figure}
+
+\subsection{What is measured}
+\label{sec:measures}
+
+Every run's number for a quantity is its median over the five epochs around the epoch with the
+best validation accuracy of the group. All accuracies are in percent; chance is 1\%.
+\begin{description}[leftmargin=1.2em,itemsep=1pt]
+\item[The group's accuracy.] The share of images the group's answer gets right. This is what the
+  rules read.
+\item[Each expert's accuracy.] The share of images one expert's own answer gets right, after
+  hearing, averaged over the three experts.
+\item[Agreement.] The share of pairs of experts that give the same answer to an image, averaged
+  over images. Averaging helps a group only where its experts differ, so higher agreement at the
+  same expert accuracy means a lower group accuracy. Reference: about 53\% for three experts
+  that never interact (Table~\ref{tab:split_arms}).
+\item[Hearing switched off.] The trained group, with each expert hearing only itself at test.
+  It shows how much the experts rely on hearing. It is not the \self{} arm, which was also
+  \emph{trained} without hearing.
+\item[Senders shuffled.] Each expert hears the other experts' streams for a different image,
+  its own unchanged. If accuracy falls, what is heard is about the image.
+\item[One expert removed.] The group's accuracy with one expert left out, averaged over which
+  one. Reference: 56.7\% for a \self{} group (Table~\ref{tab:hearing}).
+\item[Given whole images.] A group trained on parts, handed whole images at test.
+\end{description}
+The last four are measured on validation only.
+
+\subsection{The rules, fixed before the runs}
+\label{sec:rules}
+\begin{description}[leftmargin=1.2em,itemsep=1pt]
+\item[Confirmation.] Read on the ten new trial seeds alone, since the first five picked the
+  design. Confirmed if \mean{} with message dropout minus \self{} is above zero on average and
+  on at least 8 of 10 trial seeds, on test and on validation, and its test accuracy is not
+  below the deep ensemble's.
+\item[Same crop.] For each trial seed and each hearing arm of the ViT, with accuracies of the
+  group on test,
+  \[
+  \text{share} \;=\; \frac{\text{hearing arm} - \self,\ \text{the same crop for all}}
+                            {\text{hearing arm} - \self,\ \text{each its own crop}} .
+  \]
+  For example, a gain of 3.6 points with own crops and of 0.4 with the same crop is a share of
+  0.11: a ninth of the gain is left when the experts no longer hold different parts.
+  \begin{itemize}[leftmargin=1.2em,itemsep=0pt,topsep=2pt]
+  \item Under a third on all five trial seeds in both arms: the gain came from different parts.
+  \item Over two thirds on all five: it came from the experts being weak alone.
+  \item Anything else: both.
+  \end{itemize}
+\item[Split image.] (1) Hearing counts if split attention minus split \self{} is above zero on
+  all five trial seeds and at least 2 points on average. (2) The split attention group must not
+  be below one expert trained alone on whole images. (3) Why: the share is the same-third
+  group's gain from attention divided by the split group's, read by the thirds of the same-crop
+  rule.
+\end{description}
+
+\section{Results}
+
+\subsection{Confirmation: hearing with message dropout on whole images}
+
+The rule is met (Table~\ref{tab:confirm}, first row). On the ten new trial seeds \mean{} with
+message dropout is 1.13 points above \self{} on test, ahead on all ten, and 0.89 above on
+validation, ahead on nine. It is 1.25 above the deep ensemble, ahead on all ten
+(Figure~\ref{fig:confirm}). The new trial seeds give a larger difference from \self{} than the
+five that picked the design ($+0.58$).
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{On ten new trial seeds, \mean{} with message dropout beats \self{} by 1.13
+points and the deep ensemble by 1.25, on every trial seed.} The group's accuracy (\%), whole
+images, ViT. The first three columns are test. Differences are means over trial seeds, with the
+number of trial seeds above zero in brackets.}
+\label{tab:confirm}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & & \mean{} with & deep & dropout $-$ \self & dropout $-$ \self & dropout $-$ deep \\
+Trial seeds & \self & dropout & ensemble & test & validation & ensemble, test \\
+\midrule
+\rows{tables/confirm.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{figures/confirm.pdf}
+\caption{\tldr{The gain is above zero on every new trial seed, against both references.} Test
+accuracy of \mean{} with message dropout minus \self{} (left) and minus the deep ensemble
+(right), one dot per trial seed. The dashes are means, with their values printed above.}
+\label{fig:confirm}
+\end{figure}
+
+\paragraph{The group is ahead only while it hears.} Table~\ref{tab:hearing} takes the trained
+group apart, on validation. With hearing switched off, the group trained with message dropout
+is at 58.1\%, below \self{} (58.8\%), and each of its experts is at 51.3\%, below a \self{}
+expert (52.8\%). With hearing on, each expert is at 55.9\% and the group at 59.7\%. So training
+together did not make the experts better networks on their own, which rules out one reading of
+the gain: that hearing only helps training. With senders shuffled the group falls to 20.7\%,
+so what is heard has to be about the same image.
+
+Dropout is what makes the difference to plain \mean{} (second half of the table). On validation, a group
+trained with \mean{} and no dropout cannot answer without hearing (5.8\%) and falls from 58.7\% to 36.2\% when one expert is
+removed, while its group accuracy is level with \self. With dropout, a group with one expert
+removed is at 57.0\%, level with a \self{} group that has lost one (56.6\%).
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{The group trained with message dropout needs hearing to be ahead: switched off,
+it is below \self.} Validation accuracy (\%) and agreement (\%), whole images, ViT, mean over
+trial seeds. Indented rows are the trained group of the row above with hearing changed at test
+(Section~\ref{sec:measures}).}
+\label{tab:hearing}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & the group & each expert & agreement & one expert removed \\
+\midrule
+\rows{tables/confirm_hearing.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Same crop: frozen experts}
+
+By the rule, the gain that frozen experts drew from hearing came from holding different parts
+(Table~\ref{tab:same_crop}). With the same crop for all three, both hearing arms of the ViT are
+0.25 points \emph{below} \self, where own crops gave $+3.57$ and $+6.23$. The share is between
+$-0.17$ and $+0.02$ on every trial seed in both arms (Table~\ref{tab:share}), under a third
+throughout. Each expert alone is as accurate in the two conditions (24.2\% and 24.4\% under
+\self), so the experts were equally weak; what changed is whether another expert held something
+they lacked. The ResNet points the same way where it had a gain to lose: its attention arm goes from $+2.35$
+with own crops to $+0.25$ with the same crop. Its \mean{} group was already 1.51 points below
+\self{} with own crops, so there is no gain to take a share of, and the rule was written for
+the ViT only.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{With the same crop for every expert, frozen experts gain nothing from hearing.}
+Test accuracy (\%), frozen experts, each given a 16$\times$16 crop. Differences are means over
+five trial seeds, with the number above zero in brackets.}
+\label{tab:same_crop}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+ & & \self & \mean & attention & \mean{} $-$ \self & attention $-$ \self \\
+\midrule
+\rows{tables/same_crop.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{The share is under a third on every trial seed.} ViT, the group's gain over
+\self{} with the same crop divided by its gain with own crops (test), by trial seed.}
+\label{tab:share}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Trial seed & 0 & 1 & 2 & 3 & 4 \\
+\midrule
+\rows{tables/same_crop_share.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Split image: experts trained together on thirds of the image}
+
+Table~\ref{tab:split_rules} applies the three rules, and Figure~\ref{fig:split} shows every
+group.
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Hearing does not count by the rule.} Split attention is 1.35 points above split
+  \self, ahead on all five trial seeds, but the rule asked for 2 points. Split \mean{} is 0.82
+  above \self{} (four of five), and attention 0.52 above \mean{} (four of five).
+\item \textbf{The bar is cleared.} The split attention group is at 55.1\%, 2.5 points above one
+  expert trained alone on whole images (Table~\ref{tab:split_arms}). So is the split \self{}
+  group without any hearing, at 53.8\%.
+\item \textbf{Why: undecided.} When all three experts hold the same third, attention adds 0.99
+  points over \self{} (four of five trial seeds). The share ranges from $-0.04$ to $1.65$
+  across trial seeds, so the rule reads ``both''. The share divides one gain of about a point by
+  another, and each moves by half a point or more from one trial seed to the next, so the ratio
+  is unstable; a rule on the difference would have been the better choice. The differences
+  themselves say that hearing helps a same-third group about as much as a split group.
+\end{enumerate}
+Holding different thirds does help the group, with or without hearing: the split groups are 3.24
+(\self) and 3.60 (attention) points above the same-third groups, on all five trial seeds (last
+two rows of Table~\ref{tab:split_rules}). Under \self{} that is the effect of averaging alone:
+each expert is as accurate on its own third as on the shared one (45.7\% and 45.8\%), and the
+experts agree less (42.7\% against 50.6\%).
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Hearing adds 1.35 points to the split group and 0.99 to the same-third group;
+different thirds add about 3.} Differences in the group's test accuracy (points), ViT, by trial
+seed. ``Share'' is rule 3 of Section~\ref{sec:rules}.}
+\label{tab:split_rules}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Trial seed & 0 & 1 & 2 & 3 & 4 & mean & above zero \\
+\midrule
+\rows{tables/split_rules.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.70\textwidth]{figures/split.pdf}
+\caption{\tldr{Every split group is above one whole-image expert and well below three.} The
+group's test accuracy, one dot per trial seed, the dash and the number at their mean. Dashed
+lines: whole-image references on the same trial seeds.}
+\label{fig:split}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{The best split group is 4.2 points below three experts given whole images, at
+the same computation.} Test, ViT, trial seeds 0 to 4. The last two columns are the group's
+accuracy minus that of one expert trained alone on whole images and minus that of the
+whole-image \self{} group.}
+\label{tab:split_arms}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & the group & each expert & agreement & $-$ one expert & $-$ three experts \\
+\midrule
+\rows{tables/split_arms.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Attention finds the expert that holds the patch.} Table~\ref{tab:holder} gives,
+for the trained attention groups, the weight a receiver puts on each expert's stream, by who
+holds the patch at that position. The three weights sum to 1, so listening to all alike is 0.33
+each. After block 4, at a patch the receiver lacks, 0.94 of the weight goes to the one expert
+that holds it, and 0.03 to the third expert, which lacks it too. That is the behaviour of the
+toy example in Section~\ref{sec:blocks}. After block 8 the holder still gets the most, 0.53.
+At a patch the receiver holds itself, it gives its own stream less than a third (0.23, then
+0.11). So attention routes as intended, and the group is 0.52 points above \mean{} for it
+(Table~\ref{tab:split_rules}). When all three hold the same third there is nobody to route to;
+at the patches nobody holds, the weights differ widely from one trial seed to the next.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{At a patch an expert lacks, 94\% of what it hears after block 4 comes from the
+expert that holds that patch.} The weight a receiver's attention gives each expert's stream, by
+who holds the patch: mean over the five trial seeds, with the lowest and highest trial seed in
+brackets. Validation images, ViT. Measured after the runs on each group's kept weights, which
+are those of its last epoch.}
+\label{tab:holder}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Position, and whose stream & after block 4 & after block 8 \\
+\midrule
+\rows{tables/attention_holder.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Experts trained to hear cannot do without it.} As with plain \mean{} on whole
+images, the split groups that hear depend on it entirely (Table~\ref{tab:dependence}, validation): with
+hearing switched off they are at 4.3\% and 11.0\%, and with one expert removed at 30.2\% and
+33.7\%, where the split \self{} group keeps 50.4\%. Handed whole images, which they never saw
+in training, the hearing groups lose 14 to 20 points, while the split \self{} group hardly
+changes (52.4\% against 53.2\%).
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Split groups trained with hearing fail when hearing is switched off, an expert
+is removed, or the images are whole.} The group's validation accuracy (\%), ViT, mean of five
+trial seeds; columns as defined in Section~\ref{sec:measures}.}
+\label{tab:dependence}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & as trained & hearing & senders & one expert & given whole \\
+ & & switched off & shuffled & removed & images \\
+\midrule
+\rows{tables/split_dependence.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Each expert against the group}
+
+Table~\ref{tab:pairs} puts every comparison of experts trained together in one place. Hearing
+raises each expert's own accuracy by 2.7 to 6.0 points. It also raises the agreement between
+experts by 9 to 18 points. The group, which is what an ensemble is for, moves by $-0.50$ to
+$+1.35$. In short, experts that hear each other get better and more alike, and the second
+takes back most of what the first gives. The one arm with a confirmed group gain is also the one
+where agreement rises least. Section~\ref{sec:limits} states the reading of this as a
+hypothesis.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Hearing makes each expert better and the experts more alike; the group gains a
+point at most.} Test, ViT. Each row is a hearing arm against its \self{} twin: the gain in each
+expert's accuracy (points), agreement (\%) without and with hearing, and the gain in the group's
+accuracy (points; trial seeds above zero in brackets).}
+\label{tab:pairs}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & trial & each expert, & agreement, & agreement, & the group, \\
+Hearing arm & seeds & gain & \self & hearing & gain \\
+\midrule
+\rows{tables/expert_vs_group.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{What this does and does not show}
+\label{sec:limits}
+
+\paragraph{Limits.}
+\begin{itemize}[leftmargin=*]
+\item The confirmed gain is for one family (ViT), one data set, one group size and one dropout
+  rate, which was never tuned. It is about a point, where going from one expert to three is
+  worth six (Table~\ref{tab:split_arms}).
+\item These ViTs reach about 53\% alone. Nothing here says whether the gain holds for stronger
+  experts.
+\item The split-image block has five trial seeds. Its hearing gain is consistent in sign and
+  below the size fixed beforehand; the threshold of 2 points was the writer's choice.
+\item Rule 3 is undecided, and a ratio of two one-point gains was a poor rule for five trial
+  seeds. The two blocks also point different ways: frozen experts gain nothing from hearing an
+  expert that holds what they hold, while experts trained together gain about a point from it.
+\item Table~\ref{tab:holder} uses each run's last epoch, the only weights kept. Every other
+  number is read around the run's best validation epoch.
+\item One run repeated the earlier whole-image \self{} group with today's code, to check that
+  the references still apply. It ended 0.27 points below the earlier run, inside the range of
+  the five trial seeds (Appendix~\ref{app:check}).
+\end{itemize}
+
+\paragraph{Hypotheses (not findings).}
+\begin{itemize}[leftmargin=*]
+\item \emph{Hearing trades difference for accuracy.} An expert that hears the others can use
+  what they compute, so it gets better; all three then draw on the same pool, so they answer
+  alike, and averaging has less to add. Table~\ref{tab:pairs} fits this and does not test it.
+\item \emph{Dropout works by keeping each expert able to answer alone,} so that it keeps its
+  own way of solving the task. That dropout groups still answer with hearing switched off is
+  measured (Table~\ref{tab:hearing}); that this is why the group gains is not.
+\item \emph{Frozen and trained-together experts differ because only the second can adapt to
+  being heard.} A frozen expert's stream was never shaped to be useful to another expert, so it
+  helps only when it carries something the receiver lacks.
+\end{itemize}
+
+\paragraph{Choices of the writer, to confirm.} Patches dealt at random per image and in equal
+thirds; the same third and the shared crop taken as expert 1's; the confirmation read on the
+ten new trial seeds with ``at least 8 of 10''; the ViT only for the split image.
+
+\paragraph{One correction.} The plan written before the runs described the bar of 52.6\%
+as one expert of a \self{} group. It is one expert trained alone; one expert of a \self{} group
+is at 53.3\%. The split attention group clears both.
+
+\section{The next 18 hours}
+\label{sec:next}
+
+\paragraph{In short.} The recommendation is to run Table~\ref{tab:plan} as it stands: 96 runs,
+about 15 hours of the two GPUs and under 3 hours of building. If only part is wanted, blocks A
+and B1 take 6 hours and answer whether the gain holds at one expert's cost and whether 0.3 is
+the right dropout rate. Four things are the reader's to decide: whether to run it; whether
+three trial seeds are enough for the first look at each setting, or five with fewer settings;
+whether the ResNet block is worth its 8 run-hours now; and whether the split image is set
+aside as a design, as Section~\ref{sec:beat} proposes. Nothing of the plan has been built or
+run.
+
+
+\subsection{What the results mean for the goal}
+
+The goal is an ensemble whose experts communicate and which is better for it.
+\begin{itemize}[leftmargin=*]
+\item \textbf{There is now one design that meets it,} on one family: \mean{} with message
+  dropout is about a point above both the same group without hearing and the usual deep
+  ensemble, on every one of ten new trial seeds, and only while the experts hear.
+\item \textbf{Dropout is what separates it from plain \mean,} on the five trial seeds where
+  both were run: without it the group is level with \self{} and fails when an expert is missing
+  (Table~\ref{tab:hearing}). Only the rate 0.3 has been tried.
+\item \textbf{Hypothesis: what limits the gain is that hearing makes the experts alike.} In
+  every comparison each expert improves and the experts agree more (Table~\ref{tab:pairs});
+  that the second is why the group gains so little is not tested. Either way, a design has to
+  be judged by the group's accuracy, not by how much each expert improves. The plan below
+  varies the settings that should change how alike the experts become.
+\item \textbf{Choosing whom to hear works and adds little.} Attention finds the expert that
+  holds a missing patch (Table~\ref{tab:holder}), and the group is half a point above the plain
+  average for it.
+\item \textbf{Giving experts different inputs is not the way forward as built.} It is what makes
+  hearing useful to frozen experts, but a group trained on split images is 4.2 points below
+  one trained on whole images at the same cost (Table~\ref{tab:split_arms}).
+\item \textbf{Not known yet:} whether the gain holds at one expert's cost, for more experts or
+  on the ResNet, and whether exchanging streams is needed for it.
+\end{itemize}
+
+\subsection{What a design has to beat}
+\label{sec:beat}
+
+Table~\ref{tab:refs} lists the whole-image references by size. A \emph{small} expert has a third
+of a full-size expert's parameters and is trained on the same data with the same recipe, so
+three small experts together have one expert's parameters and computation. Two things follow. First, the confirmed design is ahead of \self{}
+at both sizes on these five trial seeds, by 1.1 points for small experts and 0.6 for full-size
+ones. The full size has since been confirmed on ten more trial seeds (Table~\ref{tab:confirm});
+the small size has not. Second, three small experts reach 58.0\% without hearing. The split
+attention group (55.1\%) costs three times as much and is 2.9 points lower. Dropping the
+missing patches instead of blacking them would bring its cost down to about that of the small
+group; nothing measured here suggests it would bring its accuracy up. The split image is therefore set aside as a design; it stays useful
+as a test of what hearing does.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{At equal parameters, three small experts beat one expert by more than five
+points, and message dropout adds another point.} Test accuracy (\%), whole images, ViT, trial
+seeds 0 to 4, from the earlier study. Parameters are in units of one full-size expert; a wide
+expert has three times that.}
+\label{tab:refs}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & parameters & the group \\
+\midrule
+\rows{tables/references.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Proposal}
+
+\paragraph{What the 18 hours would buy.} Three things: a confirmed or refuted gain at one
+expert's cost (block A); a first reading of which setting of the confirmed design moves the
+group (blocks B1 to B4); and a first look at whether the design survives a larger group, the
+other family and the split image (blocks C to E). Each setting in B changes how alike the
+experts become while they hear, which is where Table~\ref{tab:pairs} suggests the gain is lost.
+Table~\ref{tab:plan} lists the runs and their cost, and Table~\ref{tab:decide} what each block
+decides.
+
+\paragraph{How it would be read.} Block A is a confirmation, read by the rule of
+Section~\ref{sec:rules} on ten new trial seeds. It comes first for two reasons: it is the
+comparison that turns the result into a statement about cost, and it needs no new code, so it
+can start at once while the other arms are built. Blocks B to E are a \emph{screen}: a first
+look on three trial seeds, meant to pick what deserves a confirmation, not to confirm. Three
+trial seeds cannot do more, since the difference between two arms moves by about half a point
+from one trial seed to the next (Table~\ref{tab:split_rules}). An arm of the screen goes
+forward to a confirmation on ten new trial seeds if it is ahead of dropout 0.3 on validation on
+all three trial seeds and by at least 0.5 points on average on test. Everything else is
+reported as what the setting does to each expert, to agreement and to the group.
+
+\paragraph{Cost.} Six runs fit on the lab's two GPUs at once, three on each. Run that way, the earlier runs took on
+average 59 minutes for three full-size ViT experts, 48 for three small ones, 30 for a ResNet
+group and 78 for a split-image group. A group of five has not been timed; five thirds of a
+group of three is assumed. \emph{Run-hours} are the number of runs times the hours one takes, and the hours the two GPUs
+are busy are the run-hours divided by six. The 91 run-hours of Table~\ref{tab:plan} are
+therefore a little over 15 hours,
+which leaves under 3 of the 18 for building the new arms and a short test of each. If time runs
+short, blocks are dropped from the end of the table. Blocks A and B1 alone are 36 run-hours,
+or 6 hours.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Proposed runs, in the order they would run: 96 runs, 91 run-hours, about 15
+hours with six at a time.} ViT at full size on whole images and trial seeds 0 to 2 unless said
+otherwise. ``Dropout'' is message dropout with \mean. A \self{} twin is added wherever the
+exchange points change, since the twin must have the same added weights. The references on
+these trial seeds (\self, \mean, dropout 0.3, deep ensemble) exist.}
+\label{tab:plan}
+\begin{tabular}{@{}L{0.5cm}L{9.6cm}ccc@{}}
+\toprule
+ & Arms & runs & hours each & run-hours \\
+\midrule
+A & small experts, trial seeds 5 to 14: \self, dropout 0.3, deep ensemble & 30 & 0.8 & 24 \\
+\addlinespace
+B1 & dropout at rates 0.1, 0.5, 0.7, 0.9 & 12 & 1.0 & 12 \\
+B2 & attention; attention with dropout 0.3 & 6 & 1.0 & 6 \\
+B3 & one exchange point only, after block 8 or after block 4: dropout 0.3 and its \self{} twin & 12 & 1.0 & 12 \\
+B4 & no gradient through what is heard: \mean; dropout 0.3 & 6 & 1.0 & 6 \\
+\addlinespace
+C & five experts: \self, dropout 0.3, deep ensemble & 9 & 1.6 & 15 \\
+\addlinespace
+D & ResNet: dropout 0.5, 0.7; one exchange point after block 8 with dropout 0.3 and its \self{} twin; no gradient with dropout 0.3 & 15 & 0.5 & 8 \\
+\addlinespace
+E & split image with dropout 0.3: \mean, attention & 6 & 1.3 & 8 \\
+\midrule
+ & Total & 96 & & 91 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Each block answers one question, and either answer changes what is built
+next.} ``Yes'' for a screen block means the arm passes the screen above and is then confirmed on
+ten new trial seeds before anything is built on it.}
+\label{tab:decide}
+\begin{tabular}{@{}L{0.5cm}L{4.3cm}L{4.9cm}L{4.9cm}@{}}
+\toprule
+ & Question & If yes & If no \\
+\midrule
+A & Does the gain hold at one expert's parameters and computation? & The design is ahead at equal cost. Small groups, which are cheaper to run, become the default for later screens. & The claim is limited to groups that cost three experts; cost becomes the first thing to work on. \\
+\addlinespace
+B1 & Is another dropout rate better than 0.3? & That rate becomes the default. & 0.3 stays, and the rate is not what limits the gain. \\
+\addlinespace
+B2 & On whole images, does choosing whom to hear add over the average? & Attention with dropout replaces the average. & The average stays: it is cheaper and has no extra weights. \\
+\addlinespace
+B3 & Does hearing once, or only late, leave the experts more different and the group no worse? & The design gets one exchange point, which is also cheaper. & Both points stay. \\
+\addlinespace
+B4 & Do the experts grow alike because senders are trained to suit receivers? & Senders are cut off from the receivers' loss, which also loosens how tightly the experts must be trained together. & The gradient through what is heard stays. \\
+\addlinespace
+C & Does the gain over \self{} and the deep ensemble hold for five experts? & The design grows the way ensembles are usually grown. & The gain belongs to small groups, to be understood before more is built. \\
+\addlinespace
+D & Does any of these settings put a ResNet group ahead of its \self{} twin? & The design is not ViT-only. & The result is stated as ViT-only, and the ResNet waits for a new idea. \\
+\addlinespace
+E & With dropout, can split experts answer alone, and does the group gain more from hearing? & The split image comes back as a setting where hearing matters more. & It stays set aside. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Expectations of the writer (guesses).} Block A confirms. The group's accuracy is
+about level between dropout 0.3 and 0.5 and falls at 0.9. Attention with dropout is within 0.3
+points of \mean{} with dropout. Hearing only after block 8 lowers agreement and leaves the group
+about level. The gain over the deep ensemble stays near a point with five experts. No ResNet arm
+beats its \self{} twin.
+
+\paragraph{Left for the round after.} A baseline in which the experts exchange only their
+\emph{answers} during training, each also trained to match the others' answers, and nothing at
+test; this is known as deep mutual learning. It would say whether exchanging streams is needed
+for the gain, and it needs a new loss. The larger open direction is experts that each train on
+part of the \emph{classes} rather than part of the image. It needs a decision on whether such a
+group still counts as an ensemble.
+
+\appendix
+\section{The split groups, trial seed by trial seed}
+\label{app:seeds}
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Within an arm the five trial seeds lie within 3 points of each other.} The
+group's test accuracy (\%), ViT. The last row is the earlier whole-image \self{} group.}
+\label{tab:seeds}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Trial seed & 0 & 1 & 2 & 3 & 4 & mean \\
+\midrule
+\rows{tables/split_seeds.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The check run}
+\label{app:check}
+
+One run repeated the earlier whole-image \self{} group with today's code, which had gained the
+attention arm and the option of giving each expert its own copy of an image since the references were run (Table~\ref{tab:check}). It
+was meant to give the earlier run's curve exactly. It cannot: two runs of today's code with
+identical settings already differ after one epoch, so training on these GPUs does not repeat
+exactly. The check run starts where the earlier run starts and ends 0.27 points below it. The \self{} groups of the five trial seeds range from 59.1\% to 59.6\%
+(Table~\ref{tab:seeds}), so one run cannot settle a difference of that size. One run can only rule out a large change: a difference of a point or more would lie outside
+that range.
+
+\begin{table}[H]
+\centering\small
+\caption{\tldr{Today's code starts the same and ends 0.27 points from the earlier run.} The
+group's test accuracy (\%), whole images, \self, trial seed 0.}
+\label{tab:check}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & before training & after one epoch & the run's number \\
+\midrule
+\rows{tables/check.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
