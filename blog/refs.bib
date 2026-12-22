@@ -1,0 +1,548 @@
+% Sources for the blog post. One file for every segment.
+%
+% Keys: first author's surname, year, first word of the title, all lower case
+% (das2019tarmac). Cite in a segment file as [@das2019tarmac].
+%
+% Where these came from (2026-12-21):
+% - 22 entries are the reference list of docs/proposal.md, converted to BibTeX.
+% - pham2024let (CIPHER) and ramesh2025communicating are named in blog/draft.md
+%   and were added.
+% - Title and authors of every entry with an eprint field were checked against
+%   arXiv on 2026-12-21. The three journal articles (breiman1996bagging,
+%   wolpert1992stacked, jacobs1991adaptive) were not checked today.
+% - Venues are the ones the proposal gives; for the two added entries, the
+%   venue is the one stated on the arXiv page.
+% - 13 entries were added on 2026-12-21 for the segment "Communication as an
+%   ensembling paradigm" (the last four groups, plus freund1997decision and
+%   zhou2012ensemble). Each was checked against Crossref or arXiv that day.
+%   The comment above an entry says what the source does and does not support.
+% - 5 entries were added on 2026-12-21 for the prose of the same segment (other
+%   LLM ensembles that communicate: chen2024reconcile, yin2023exchange,
+%   li2024improving, liu2024dynamic, zhuge2024language). Title, authors and
+%   abstract of each were read on its arXiv page that day; the venue is the one
+%   the arXiv page states.
+%
+% When adding an entry, check it against the paper's own page before it goes in.
+
+% ---------------------------------------------------------------------------
+% Combining models at the level of their answers
+% ---------------------------------------------------------------------------
+
+@article{breiman1996bagging,
+  author  = {Breiman, Leo},
+  title   = {Bagging Predictors},
+  journal = {Machine Learning},
+  volume  = {24},
+  number  = {2},
+  pages   = {123--140},
+  year    = {1996}
+}
+
+@article{wolpert1992stacked,
+  author  = {Wolpert, David H.},
+  title   = {Stacked Generalization},
+  journal = {Neural Networks},
+  volume  = {5},
+  number  = {2},
+  pages   = {241--259},
+  year    = {1992}
+}
+
+% Mixture of experts, the original form.
+@article{jacobs1991adaptive,
+  author  = {Jacobs, Robert A. and Jordan, Michael I. and Nowlan, Steven J. and Hinton, Geoffrey E.},
+  title   = {Adaptive Mixtures of Local Experts},
+  journal = {Neural Computation},
+  volume  = {3},
+  number  = {1},
+  pages   = {79--87},
+  year    = {1991}
+}
+
+@inproceedings{shazeer2017outrageously,
+  author        = {Shazeer, Noam and Mirhoseini, Azalia and Maziarz, Krzysztof and Davis, Andy and Le, Quoc and Hinton, Geoffrey and Dean, Jeff},
+  title         = {Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2017},
+  eprint        = {1701.06538},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{lakshminarayanan2017simple,
+  author        = {Lakshminarayanan, Balaji and Pritzel, Alexander and Blundell, Charles},
+  title         = {Simple and Scalable Predictive Uncertainty Estimation using Deep Ensembles},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2017},
+  eprint        = {1612.01474},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{huang2017snapshot,
+  author        = {Huang, Gao and Li, Yixuan and Pleiss, Geoff and Liu, Zhuang and Hopcroft, John E. and Weinberger, Kilian Q.},
+  title         = {Snapshot Ensembles: Train 1, get {M} for free},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2017},
+  eprint        = {1704.00109},
+  archivePrefix = {arXiv}
+}
+
+@misc{fort2019deep,
+  author        = {Fort, Stanislav and Hu, Huiyi and Lakshminarayanan, Balaji},
+  title         = {Deep Ensembles: A Loss Landscape Perspective},
+  year          = {2019},
+  eprint        = {1912.02757},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% Networks trained together that exchange answers
+% ---------------------------------------------------------------------------
+
+@inproceedings{zhang2018deep,
+  author        = {Zhang, Ying and Xiang, Tao and Hospedales, Timothy M. and Lu, Huchuan},
+  title         = {Deep Mutual Learning},
+  booktitle     = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  year          = {2018},
+  eprint        = {1706.00384},
+  archivePrefix = {arXiv}
+}
+
+% Co-distillation.
+@inproceedings{anil2018large,
+  author        = {Anil, Rohan and Pereyra, Gabriel and Passos, Alexandre and Ormandi, Robert and Dahl, George E. and Hinton, Geoffrey E.},
+  title         = {Large scale distributed neural network training through online distillation},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2018},
+  eprint        = {1804.03235},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% Learned communication between agents (multi-agent reinforcement learning)
+% ---------------------------------------------------------------------------
+
+% DIAL.
+@inproceedings{foerster2016learning,
+  author        = {Foerster, Jakob N. and Assael, Yannis M. and de Freitas, Nando and Whiteson, Shimon},
+  title         = {Learning to Communicate with Deep Multi-Agent Reinforcement Learning},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2016},
+  eprint        = {1605.06676},
+  archivePrefix = {arXiv}
+}
+
+% CommNet.
+@inproceedings{sukhbaatar2016learning,
+  author        = {Sukhbaatar, Sainbayar and Szlam, Arthur and Fergus, Rob},
+  title         = {Learning Multiagent Communication with Backpropagation},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2016},
+  eprint        = {1605.07736},
+  archivePrefix = {arXiv}
+}
+
+% BiCNet.
+@misc{peng2017multiagent,
+  author        = {Peng, Peng and Wen, Ying and Yang, Yaodong and Yuan, Quan and Tang, Zhenkun and Long, Haitao and Wang, Jun},
+  title         = {Multiagent Bidirectionally-Coordinated Nets: Emergence of Human-level Coordination in Learning to Play {StarCraft} Combat Games},
+  year          = {2017},
+  eprint        = {1703.10069},
+  archivePrefix = {arXiv}
+}
+
+% ATOC.
+@inproceedings{jiang2018learning,
+  author        = {Jiang, Jiechuan and Lu, Zongqing},
+  title         = {Learning Attentional Communication for Multi-Agent Cooperation},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2018},
+  eprint        = {1805.07733},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{das2019tarmac,
+  author        = {Das, Abhishek and Gervet, Th{\'e}ophile and Romoff, Joshua and Batra, Dhruv and Parikh, Devi and Rabbat, Michael and Pineau, Joelle},
+  title         = {{TarMAC}: Targeted Multi-Agent Communication},
+  booktitle     = {International Conference on Machine Learning (ICML)},
+  year          = {2019},
+  eprint        = {1810.11187},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% Language models that exchange answers, embeddings or activations
+% ---------------------------------------------------------------------------
+
+% Multi-agent debate.
+@inproceedings{du2024improving,
+  author        = {Du, Yilun and Li, Shuang and Torralba, Antonio and Tenenbaum, Joshua B. and Mordatch, Igor},
+  title         = {Improving Factuality and Reasoning in Language Models through Multiagent Debate},
+  booktitle     = {International Conference on Machine Learning (ICML)},
+  year          = {2024},
+  eprint        = {2305.14325},
+  archivePrefix = {arXiv}
+}
+
+% Mixture-of-Agents.
+@inproceedings{wang2025mixture,
+  author        = {Wang, Junlin and Wang, Jue and Athiwaratkun, Ben and Zhang, Ce and Zou, James},
+  title         = {Mixture-of-Agents Enhances Large Language Model Capabilities},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2025},
+  eprint        = {2406.04692},
+  archivePrefix = {arXiv}
+}
+
+% ReConcile. "a round table conference among diverse LLM agents": "multiple
+% rounds of discussion" and "a confidence-weighted voting mechanism"
+% (abstract). Venue from the arXiv page ("ACL 2024 (Camera-Ready)").
+@inproceedings{chen2024reconcile,
+  author        = {Chen, Justin Chih-Yao and Saha, Swarnadeep and Bansal, Mohit},
+  title         = {{ReConcile}: Round-Table Conference Improves Reasoning via Consensus among Diverse {LLMs}},
+  booktitle     = {Annual Meeting of the Association for Computational Linguistics (ACL)},
+  year          = {2024},
+  eprint        = {2309.13007},
+  archivePrefix = {arXiv}
+}
+
+% Exchange-of-Thought. "Drawing inspiration from network topology, EoT
+% integrates four unique communication paradigms: Memory, Report, Relay, and
+% Debate" (abstract). Venue from the arXiv page ("accepted by EMNLP2023").
+@inproceedings{yin2023exchange,
+  author        = {Yin, Zhangyue and Sun, Qiushi and Chang, Cheng and Guo, Qipeng and Dai, Junqi and Huang, Xuanjing and Qiu, Xipeng},
+  title         = {Exchange-of-Thought: Enhancing Large Language Model Capabilities through Cross-Model Communication},
+  booktitle     = {Conference on Empirical Methods in Natural Language Processing (EMNLP)},
+  year          = {2023},
+  eprint        = {2312.01823},
+  archivePrefix = {arXiv}
+}
+
+% Sparse debate. In earlier debate "each agent can communicate with all other
+% agents"; "sparse communication topology can achieve comparable or superior
+% performance while significantly reducing computational costs" (abstract).
+% The arXiv page states no venue, so this is cited as a preprint.
+@misc{li2024improving,
+  author        = {Li, Yunxuan and Du, Yibing and Zhang, Jiageng and Hou, Le and Grabowski, Peter and Li, Yeqing and Ie, Eugene},
+  title         = {Improving Multi-Agent Debate with Sparse Communication Topology},
+  year          = {2024},
+  eprint        = {2406.11776},
+  archivePrefix = {arXiv}
+}
+
+% DyLAN. Earlier approaches use "a fixed number of agents and static
+% communication structures"; here "the selected agents collaborate dynamically
+% according to the query" (abstract). Venue from the arXiv page ("Published in
+% COLM2024").
+@inproceedings{liu2024dynamic,
+  author        = {Liu, Zijun and Zhang, Yanzhe and Li, Peng and Liu, Yang and Yang, Diyi},
+  title         = {A Dynamic {LLM}-Powered Agent Network for Task-Oriented Agent Collaboration},
+  booktitle     = {Conference on Language Modeling (COLM)},
+  year          = {2024},
+  eprint        = {2310.02170},
+  archivePrefix = {arXiv}
+}
+
+% GPTSwarm. Agents as computational graphs whose "edges describe the
+% information flow"; the optimisers "improve agent orchestration by changing
+% graph connectivity (edge optimization)" (abstract). Venue from the arXiv
+% page (ICML 2024).
+@inproceedings{zhuge2024language,
+  author        = {Zhuge, Mingchen and Wang, Wenyi and Kirsch, Louis and Faccio, Francesco and Khizbullin, Dmitrii and Schmidhuber, J{\"u}rgen},
+  title         = {Language Agents as Optimizable Graphs},
+  booktitle     = {International Conference on Machine Learning (ICML)},
+  year          = {2024},
+  eprint        = {2402.16823},
+  archivePrefix = {arXiv}
+}
+
+% CIPHER. Debating LLMs skip the token sampling step and pass the expectation
+% of the output embeddings instead; "0.5-5.0%" over text debate with no change
+% to the weights (abstract). Needs the models to share a vocabulary.
+@inproceedings{pham2024let,
+  author        = {Pham, Chau and Liu, Boyi and Yang, Yingxiang and Chen, Zhengyu and Liu, Tianyi and Yuan, Jianbo and Plummer, Bryan A. and Wang, Zhaoran and Yang, Hongxia},
+  title         = {Let Models Speak Ciphers: Multiagent Debate through Embeddings},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2024},
+  eprint        = {2310.06272},
+  archivePrefix = {arXiv}
+}
+
+% Communicating Activations. Pause model B at a middle layer, combine its
+% activation with model A's, continue the forward pass; "up to 27.0%
+% improvement over natural language communication" with under a quarter of the
+% compute and no new parameters (abstract). Needs aligned embedding spaces, or
+% else a learned mapping, which adds weights.
+@inproceedings{ramesh2025communicating,
+  author        = {Ramesh, Vignav and Li, Kenneth},
+  title         = {Communicating Activations Between Language Model Agents},
+  booktitle     = {International Conference on Machine Learning (ICML)},
+  year          = {2025},
+  eprint        = {2501.14082},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% Composing frozen models through small trained parts
+% ---------------------------------------------------------------------------
+
+% CALM.
+@inproceedings{bansal2024llm,
+  author        = {Bansal, Rachit and Samanta, Bidisha and Dalmia, Siddharth and Gupta, Nitish and Vashishth, Shikhar and Ganapathy, Sriram and Bapna, Abhishek and Jain, Prateek and Talukdar, Partha},
+  title         = {{LLM} Augmented {LLMs}: Expanding Capabilities through Composition},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2024},
+  eprint        = {2401.02412},
+  archivePrefix = {arXiv}
+}
+
+@misc{armstrong2026dead,
+  author        = {Armstrong, Marcus and Ayoobi, Navid and Mukherjee, Arjun},
+  title         = {Dead Weights, Live Signals: Feedforward Graphs of Frozen Language Models},
+  year          = {2026},
+  eprint        = {2604.08335},
+  archivePrefix = {arXiv}
+}
+
+% Model stitching.
+@inproceedings{lenc2015understanding,
+  author        = {Lenc, Karel and Vedaldi, Andrea},
+  title         = {Understanding image representations by measuring their equivariance and equivalence},
+  booktitle     = {IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  year          = {2015},
+  eprint        = {1411.5908},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{bansal2021revisiting,
+  author        = {Bansal, Yamini and Nakkiran, Preetum and Barak, Boaz},
+  title         = {Revisiting Model Stitching to Compare Neural Representations},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2021},
+  eprint        = {2106.07682},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% Other
+% ---------------------------------------------------------------------------
+
+% The proposal lists seven authors, including Bertram E. Shi; arXiv lists six,
+% without him. Check the CVPR page before citing.
+@inproceedings{zamir2017feedback,
+  author        = {Zamir, Amir R. and Wu, Te-Lin and Sun, Lin and Shen, William B. and Shi, Bertram E. and Malik, Jitendra and Savarese, Silvio},
+  title         = {Feedback Networks},
+  booktitle     = {IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  year          = {2017},
+  eprint        = {1612.09508},
+  archivePrefix = {arXiv}
+}
+
+% Linear probes.
+@misc{alain2016understanding,
+  author        = {Alain, Guillaume and Bengio, Yoshua},
+  title         = {Understanding intermediate layers using linear classifier probes},
+  year          = {2016},
+  eprint        = {1610.01644},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% Classical combination rules (added for the segment)
+% ---------------------------------------------------------------------------
+
+% AdaBoost.
+@article{freund1997decision,
+  author  = {Freund, Yoav and Schapire, Robert E.},
+  title   = {A Decision-Theoretic Generalization of On-Line Learning and an Application to Boosting},
+  journal = {Journal of Computer and System Sciences},
+  volume  = {55},
+  number  = {1},
+  pages   = {119--139},
+  year    = {1997},
+  doi     = {10.1006/jcss.1997.1504}
+}
+
+% Chapter 4, "Combination Methods", covers weighted averaging, voting, stacking
+% and mixtures of experts in one place (read from the library catalogue's
+% contents record; the book itself was not opened).
+@book{zhou2012ensemble,
+  author    = {Zhou, Zhi-Hua},
+  title     = {Ensemble Methods: Foundations and Algorithms},
+  publisher = {Chapman and Hall/CRC},
+  year      = {2012},
+  doi       = {10.1201/b12207}
+}
+
+% ---------------------------------------------------------------------------
+% Collective cognition in social insects, and cybernetics
+% ---------------------------------------------------------------------------
+
+% Stigmergy is indirect coordination through traces left in the environment.
+% The article speaks of a "record" and of "storage" ("The colony records its
+% activity in part in the physical environment and uses this record to organize
+% collective behavior", p. 111). "Memory" and "crude" are not its words.
+@article{theraulaz1999brief,
+  author  = {Theraulaz, Guy and Bonabeau, Eric},
+  title   = {A Brief History of Stigmergy},
+  journal = {Artificial Life},
+  volume  = {5},
+  number  = {2},
+  pages   = {97--116},
+  year    = {1999},
+  doi     = {10.1162/106454699568700}
+}
+
+% A colony choosing a nest "is less vulnerable to cognitive overload than an
+% isolated ant making this decision on her own" (abstract). The mechanism is
+% division of the work: "each ant assesses only a small subset of available
+% sites, and the colony combines their efforts".
+@article{sasaki2012groups,
+  author  = {Sasaki, Takao and Pratt, Stephen C.},
+  title   = {Groups have a larger cognitive capacity than individuals},
+  journal = {Current Biology},
+  volume  = {22},
+  number  = {19},
+  pages   = {R827--R829},
+  year    = {2012},
+  doi     = {10.1016/j.cub.2012.07.058}
+}
+
+% The limit of sasaki2012groups, from the same lab: "colonies of Temnothorax
+% ants outperform individuals for a difficult perception task but ...
+% individuals do better than groups when the task is easy" (abstract). Their
+% model: "positive feedback between group members effectively integrates
+% information and sharpens the discrimination of fine differences. When the
+% task is easier the same positive feedback can lock the colony into a
+% suboptimal choice."
+@article{sasaki2013ant,
+  author  = {Sasaki, Takao and Granovskiy, Boris and Mann, Richard P. and Sumpter, David J. T. and Pratt, Stephen C.},
+  title   = {Ant colonies outperform individuals when a sensory discrimination task is difficult but not when it is easy},
+  journal = {Proceedings of the National Academy of Sciences},
+  volume  = {110},
+  number  = {34},
+  pages   = {13769--13773},
+  year    = {2013},
+  doi     = {10.1073/pnas.1304917110}
+}
+
+% States the distributed cognition hypothesis: "group members can rely on
+% social communication instead of individual cognition; these models predict
+% reduced brain investment in social species" (abstract). The comparison of 29
+% wasp species went the predicted way: "MB investment decreased from solitary
+% to social species" (abstract; MB = mushroom body). Cite it as suggestive, not
+% established: the paper's phylogenetically corrected analysis "did not support
+% a significant relationship" (discussion).
+@article{odonnell2015distributed,
+  author  = {O'Donnell, Sean and Bulova, Susan J. and DeLeon, Sara and Khodak, Paulina and Miller, Skye and Sulger, Elisabeth},
+  title   = {Distributed cognition and social brains: reductions in mushroom body investment accompanied the origins of sociality in wasps ({Hymenoptera}: {Vespidae})},
+  journal = {Proceedings of the Royal Society B: Biological Sciences},
+  volume  = {282},
+  number  = {1810},
+  pages   = {20150791},
+  year    = {2015},
+  doi     = {10.1098/rspb.2015.0791}
+}
+
+% Review. "To achieve collective cognition, a group can draw on two different
+% sources: individual cognition and the connectivity between individuals.
+% Computation in neural networks, for example, is attributed more to
+% sophisticated communication schemes than to the complexity of individual
+% neurons. The case of social insects, however, can be expected to differ."
+% (abstract). The neural networks it means are brains and Hopfield networks,
+% used as a contrast with insect colonies; it does not discuss artificial
+% neural networks as such.
+@article{feinerman2017individual,
+  author  = {Feinerman, Ofer and Korman, Amos},
+  title   = {Individual versus collective cognition in social insects},
+  journal = {Journal of Experimental Biology},
+  volume  = {220},
+  number  = {1},
+  pages   = {73--82},
+  year    = {2017},
+  doi     = {10.1242/jeb.143891}
+}
+
+% Chapter VIII, "Information, Language, and Society". Pages are those of the
+% second edition. p. 156: "How then does the beehive act in unison, and at that
+% in a very variable, adapted, organized unison? Obviously, the secret is in
+% the intercommunication of its members." pp. 157-158: "the community extends
+% only so far as there extends an effectual transmission of information."
+% Against a rosy reading, p. 158: "A group may have more group information or
+% less group information than its members."
+@book{wiener1961cybernetics,
+  author    = {Wiener, Norbert},
+  title     = {Cybernetics: Or Control and Communication in the Animal and the Machine},
+  edition   = {2},
+  publisher = {MIT Press},
+  address   = {Cambridge, MA},
+  year      = {1961},
+  note      = {First edition 1948}
+}
+
+% ---------------------------------------------------------------------------
+% Does debate between language models beat voting?
+% ---------------------------------------------------------------------------
+
+% With the number of responses matched, "multi-agent debate significantly
+% underperforms simple self-consistency using majority voting".
+@inproceedings{huang2024large,
+  author        = {Huang, Jie and Chen, Xinyun and Mishra, Swaroop and Zheng, Huaixiu Steven and Yu, Adams Wei and Song, Xinying and Zhou, Denny},
+  title         = {Large Language Models Cannot Self-Correct Reasoning Yet},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2024},
+  eprint        = {2310.01798},
+  archivePrefix = {arXiv}
+}
+
+% Debate systems "do not reliably outperform other proposed prompting
+% strategies, such as self-consistency" (abstract); tuned variants can.
+% Author order is the proceedings'; arXiv lists Duckworth before Grinsztajn.
+@inproceedings{smit2024should,
+  author        = {Smit, Andries and Grinsztajn, Nathan and Duckworth, Paul and Barrett, Thomas D. and Pretorius, Arnu},
+  title         = {Should we be going {MAD}? A Look at Multi-Agent Debate Strategies for {LLMs}},
+  booktitle     = {International Conference on Machine Learning (ICML)},
+  year          = {2024},
+  eprint        = {2311.17371},
+  archivePrefix = {arXiv}
+}
+
+% "Majority Voting alone accounts for most of the performance gains typically
+% attributed to MAD" (abstract).
+@inproceedings{choi2025debate,
+  author        = {Choi, Hyeong Kyu and Zhu, Xiaojin and Li, Sharon},
+  title         = {Debate or Vote: Which Yields Better Decisions in Multi-Agent Large Language Models?},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2025},
+  eprint        = {2508.17536},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------------------
+% More on exchange in vectors, and an early system of communicating experts
+% ---------------------------------------------------------------------------
+
+% Cache-to-Cache (C2C). Text communication "both loses rich semantic
+% information and incurs token-by-token generation latency" (abstract). A
+% trained network projects one model's KV-cache into another's; about
+% "3.1-5.4%" over text communication and 2.5x faster (abstract).
+@inproceedings{fu2026cache,
+  author        = {Fu, Tianyu and Min, Zihan and Zhang, Hanling and Yan, Jichao and Dai, Guohao and Ouyang, Wanli and Wang, Yu},
+  title         = {Cache-to-Cache: Direct Semantic Communication Between Large Language Models},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2026},
+  eprint        = {2510.03215},
+  archivePrefix = {arXiv}
+}
+
+% The blackboard system: independent knowledge sources solve one problem by
+% posting and revising shared hypotheses.
+@article{erman1980hearsay,
+  author  = {Erman, Lee D. and Hayes-Roth, Frederick and Lesser, Victor R. and Reddy, D. Raj},
+  title   = {The {Hearsay-II} Speech-Understanding System: Integrating Knowledge to Resolve Uncertainty},
+  journal = {ACM Computing Surveys},
+  volume  = {12},
+  number  = {2},
+  pages   = {213--253},
+  year    = {1980},
+  doi     = {10.1145/356810.356816}
+}

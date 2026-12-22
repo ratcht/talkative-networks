@@ -20,6 +20,9 @@ The text must not say more than that.
 - **What to revise.** `blog/draft.md`, `blog/outline.md` and
   `blog/results-notes.md`. Every claim there should match a result here,
   together with its conditions. Section 9 lists where they differ today.
+  The Introduction of `draft.md` is the segment "Communication as an ensembling
+  paradigm": its flow notes and prose are in `blog/segments/`, and its citation
+  keys (`[@key]`) are entries of `blog/refs.bib`.
 - **Where a number comes from.** Every number here was read on 2026-12-21 or
   2026-12-22 from the file named under "Source". If this sheet and a report differ, the report
   is right. Where two reports cover the same runs, section 6 says which one to
@@ -893,18 +896,17 @@ These are on this branch already and are not summarised here.
 
 ## 9. Where the text and these results differ today
 
-Checked against `blog/draft.md` and `blog/results-notes.md` as committed at
-`8b4ed64` (view one with `git show 8b4ed64:blog/draft.md`). The outline was
-brought in line on 2026-12-22.
+Checked against `blog/draft.md` as committed on 2026-12-22 with its new
+Introduction, and `blog/results-notes.md` as committed at `8b4ed64`. The
+outline was brought in line on 2026-12-22.
 
-1. **"Two settings" where hearing raises the group** (`draft.md`: the summary
-   at the top, the last paragraph of the introduction, and "What's next?").
-   There are more. Three untrained experts (section 6.2) can be added now.
+1. **"Two settings" where hearing raises the group** (`draft.md`, the tl;dr;
+   the new Introduction says "among them" and is fine). There are more. Three untrained experts (section 6.2) can be added now.
    The two from section 6.3 cannot be added until they are reviewed, so word
    the sentence so that it does not claim the list is complete.
 2. **"Outperform parameter-matched MoE routing in every setting where we
-   compared them"** (`draft.md`, introduction and "What's next?"; a TODO marks
-   it). Section 6.3: at ε = 0 the gate is 26 points ahead of the best channel
+   compared them"** (`draft.md`, "What's next?"; a TODO marks it. The new
+   Introduction no longer makes the claim). Section 6.3: at ε = 0 the gate is 26 points ahead of the best channel
    arm. Whether that gate has the channel's number of weights is not checked.
 3. **The Method section describes only the Fashion-MNIST channel** (learned
    readings, r, queries and keys). The CIFAR-100 channels are different and
