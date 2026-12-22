@@ -11,8 +11,10 @@ Amended 2026-12-21 to the narrative below.
 - The old "Result 3: design choices" is now section 8.
 - "Member" is now "expert" throughout, as in the draft's Method.
 - Every number added in this pass was read on 2026-12-21 from the study page or
-  report named beside it. Paths under `docs/reports/` are in one author's
-  working tree and are not committed (see "Missing before drafting").
+  report named beside it.
+- `experiments-fact-sheet.md` has the experimental detail behind every
+  Fashion-MNIST and CIFAR-100 result here: setup, numbers, status and what the
+  text may claim. Read it before changing a claim.
 
 ## Narrative
 
@@ -31,10 +33,12 @@ a search for where the exchange itself matters.
    expert's own accuracy, but the experts come to agree more often and their
    averaged answer barely moves. For experts trained together from scratch,
    plain hearing loses to `self`.
-4. **Where hearing the others does raise the group** (section 7). Two settings:
-   experts given different parts of the image, and ViTs trained together with
-   message dropout. Neither is the setting that motivated the work: experts
-   trained separately, frozen, each given the whole input.
+4. **Where hearing the others does raise the group** (section 7). Experts
+   given different parts of the image, and ViTs trained together with message
+   dropout. Two more wait on a review: experts that never saw each other's
+   classes, and three untrained experts. None is the setting that motivated
+   the work: experts trained separately, frozen, each given the whole input,
+   in a group that no simpler method serves better.
 
 Beat 3 was added to the first proposal, which went from beat 2 straight to
 beat 4. The proposal's wording for beat 4 was "not in a practical setting".
@@ -210,9 +214,7 @@ Notes for the text:
 - CIFAR-100: −0.53 to +0.20 is over 34 comparisons in both families. ViT
   mixers that let a position hear other positions end 0.35 to 0.53 below
   `self`.
-- The channel-ladder report is `docs/studies/channel-ladder-report.md` on the
-  branches `baseline-experiment` and `oversampling-diversity-experiment`, not
-  on `blog`.
+- The channel-ladder report is `docs/studies/channel-ladder-report.md`.
 
 Points to make:
 
@@ -276,14 +278,15 @@ Hypothesis, to be labelled as one in the text: what an expert learns from the
 others is mostly what the others already answer correctly, so the average
 already had it. The numbers above stand without it.
 
-Sources: the degenerate-cases report is `docs/studies/degenerate-cases-report.md`
-on the two branches named in section 5; the others are
+Sources: the degenerate-cases report is `docs/studies/degenerate-cases-report.md`;
+the others are
 `docs/reports/{experts-with-different-inputs,message-dropout-design}/claude-fable-5-2/report.tex`
 and `docs/reports/v4-end-to-end/claude-opus-5-5/report.tex`.
 
 ## 7. Result 4: where hearing the others does raise the group
 
-All CIFAR-100. Differences are in points, against `self` unless named.
+CIFAR-100 in 7.1 and 7.2, Fashion-MNIST in 7.3. Differences are in points,
+against `self` unless named.
 
 ### 7.1 Experts given different parts of the image
 
@@ -333,12 +336,34 @@ Test accuracy, %, on 10 seeds that did not choose the design.
 
 Source: `docs/reports/message-dropout-design/claude-fable-5-2/report.tex`.
 
-### 7.3 What the two settings share, and what they do not
+### 7.3 Frozen experts given whole inputs: two cases, one not reviewed
 
-- In both, hearing beats the control that removes only the exchange.
-- Neither is the setting of sections 4 and 5. In 7.1 the inputs are divided by
-  hand and the group ends below whole-image experts. In 7.2 the experts are
-  trained together, not combined after the fact.
+Fashion-MNIST, 15 seeds.
+
+- **Experts that never saw each other's classes** (the 10 classes split 4/3/3,
+  no overlap). Not reviewed yet.
+  - Forward `mean` is 8.8 ± 4.4 above `self` (12 of 15 seeds). It is all or
+    nothing by seed: 10 seeds gain 3 to 29 points and 5 gain nothing.
+  - A gate does far better: 88.8%, against 62.7% for the best channel arm and
+    52.6% for bagging.
+- **Experts that agree on a third to a half of images.** Not reviewed yet.
+  Backward `mean` is 0.91 ± 0.12 and 0.46 ± 0.15 above `self` (15 of 15 seeds
+  each), and 0.37 and 0.27 above the best arm that does not hear.
+- **Three untrained experts.** After 150 epochs attention is 0.88 ± 0.16 above
+  `self` forward (15 of 15 seeds). The group reaches 87.9%, below the 90.4% of
+  trained experts.
+
+Sources: `docs/reports/oversampling-diversity/review-guide.md`;
+`docs/studies/degenerate-cases-report.md`.
+
+### 7.4 What these settings share, and what they do not
+
+- In each, hearing beats the control that removes only the exchange.
+- None is the setting of sections 4 and 5.
+  - In 7.1 the inputs are divided by hand and the group ends below whole-image
+    experts.
+  - In 7.2 the experts are trained together, not combined after the fact.
+  - In 7.3 a gate, or simply using trained experts, does better.
 
 ## 8. Design choices
 
@@ -387,10 +412,10 @@ Source: `docs/reports/message-dropout-design/claude-fable-5-2/report.tex`.
 - **Does the message dropout gain carry over** to stronger experts, to the
   ResNet, and to experts that were pre-trained apart?
 - **Is there a setting with frozen, separately trained experts, each given the
-  whole input, where hearing raises the group?** One candidate is held back:
-  on Fashion-MNIST, backward `mean` is 0.91 ± 0.12 above `self` (15 of 15
-  seeds) where the experts agree on about a third of images. Not reviewed, and
-  the backward `self` there is weak.
+  whole input, where hearing raises the group and nothing simpler does
+  better?** Section 7.3 has the candidates. Where hearing gains most, a gate
+  gains far more; where the gate does not, the gain is under half a point over
+  the best arm that does not hear.
 - **How do you translate between experts whose activation spaces differ?**
   - One expert's stream given to another unchanged leaves it at chance.
   - Least-squares fitted stitches helped in grafting: the graft beats its
@@ -401,9 +426,10 @@ Source: `docs/reports/message-dropout-design/claude-fable-5-2/report.tex`.
 
 ## Missing before drafting
 
-1. The CIFAR-100 reports exist under `docs/reports/`, but only in one author's
-   working tree. The CIFAR-100 numbers above are from them. They need to be
-   committed or sent so both authors can check them.
+1. The reports behind the Fashion-MNIST and CIFAR-100 numbers are now under
+   `docs/reports/` and `docs/studies/`, and `experiments-fact-sheet.md` maps
+   them to this outline. The raw runs are not in git, so numbers can be checked
+   against the reports' tables but not recomputed.
 2. Oracle and best-single-expert numbers for PACS.
 3. One consistent digits table (all columns from the second study).
 4. Figure scripts:
