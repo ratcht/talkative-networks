@@ -4,8 +4,6 @@
 
 We train small channels that frozen models can use to exchange activations and write into each other's intermediate layers before they answer. These latent channels outperform standard ensembling methods, and can produce correct outputs for inputs that every model in the ensemble gets wrong, which pure routing cannot. We aim to continue exploring better ways to translate between models whose activation spaces differ.
 
-📄 Report, 💻 Code
-
 <Figure 1: diagram of the setup>
 
 *Figure 1. A latent channel between three frozen models. Each model's encoder reads its activations at layer `l_r`, the channel mixes these messages across models with attention, and each model's decoder adds the message it receives into its activations at layer `l_w`. The models then finish their forward pass, and their predictions are averaged. Only the channel is trained. Here the write layer comes after the read layer; it can also come before it, in which case the layers in between are run again.*
